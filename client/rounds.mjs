@@ -114,6 +114,15 @@ export function winners(r) {
   return revealed.filter((e) => distance(e.guess) === best).map((e) => e.name);
 }
 
+/** The best reply to the other players doing what they last did: with their latest revealed guesses summing to S over
+ *  k players, guess g = ⅔ (S + g) / (k + 1), so g = 2S / (3k + 1). 33 when nobody else has revealed yet. */
+export function counterGuess(recent, me) {
+  const last = new Map();
+  for (const r of recent) for (const e of r.entries) if (e.name !== me && e.guess !== null && !last.has(e.name)) last.set(e.name, e.guess);
+  const sum = [...last.values()].reduce((a, b) => a + b, 0);
+  return last.size ? Math.round((2 * sum) / (3 * last.size + 1)) : 33;
+}
+
 // ---- seals and the salts that open them ----
 
 /** The seal the template checks a reveal against: Blake2b-256 of `seal_preimage` (template/src/lib.rs). */

@@ -37,7 +37,7 @@ node cli.mjs                                              # every command
 node cli.mjs status ; node cli.mjs rounds                 # reads need no wallet
 node cli.mjs register --account A yourname --live         # free
 node cli.mjs guess --account A --name yourname 27 --live  # then reveal next phase, and claim if you won
-node cli.mjs play --account A --name yourname --strategy trend --live   # or let it play every round
+node cli.mjs play --account A --name yourname --strategy counter --live   # or let it play every round
 ```
 
 Writes go through your own `tari_ootle_walletd` (`WALLETD_URL`, `WALLETD_TOKEN` or `WALLETD_TOKEN_FILE`) and are dry

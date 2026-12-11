@@ -14,7 +14,8 @@
 //   claim --account A --name N <round>      take your prize, settling the round first if nobody has
 //   play --account A --name N --strategy S [--every 300]   (checks about every 300 s, randomised)
 //        play every round until stopped: reveal saved guesses, settle and claim, seal the next guess.
-//        S: random, level-K (50 × (2/3)^K: level-1 guesses 33) or trend (two-thirds of the last round's target)
+//        S: random, level-K (50 × (2/3)^K: level-1 guesses 33) or counter (the best reply to every other player's
+//        latest revealed guess)
 //
 // Environment: WALLETD_URL (default http://127.0.0.1:5100/json_rpc), WALLETD_TOKEN or WALLETD_TOKEN_FILE,
 // OOTLEBOOK_NETWORK (esmeralda or mainnet: which ../deployments/<network>.json to play), OOTLE_INDEXER,
@@ -123,7 +124,7 @@ async function main(argv) {
     }
     case "play": {
       const name = await playing();
-      const pick = strategy(need(flags.strategy, "--strategy random|level-K|trend is required"));
+      const pick = strategy(need(flags.strategy, "--strategy random|level-K|counter is required"));
       const log = (line) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${line}`);
       for (;;) {
         await playRound(name, pick, (what, call) => send(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${what}`, call)).catch((e) => log(`error: ${e.message}`));
@@ -157,7 +158,7 @@ async function main(argv) {
     }
     const current = await R.round(now.guessing);
     if (current?.entries.some((x) => x.name === name)) return;
-    const guess = await pick();
+    const guess = await pick(name);
     const salt = randomBytes(32).toString("hex");
     if (live) R.keepSeal(hub, { round: now.guessing, name, guess, salt });
     await sendCall(`guess ${guess} in round ${now.guessing}`, R.calls.join((await me()).component, g.stake, { round: now.guessing, name, seal: R.sealOf(hub, now.guessing, name, guess, Buffer.from(salt, "hex")), exists: !!current }));
@@ -169,13 +170,8 @@ function strategy(spec) {
   if (spec === "random") return async () => Math.floor(Math.random() * (R.MAX_GUESS + 1));
   const level = /^level-(\d+)$/.exec(spec);
   if (level) return async () => Math.round(50 * (2 / 3) ** Number(level[1]));
-  if (spec === "trend") {
-    return async () => {
-      const last = (await R.rounds(5)).find((r) => r.prize !== null && R.target(r) !== null);
-      return Math.round((2 / 3) * (last ? R.target(last) : 50));
-    };
-  }
-  throw new Error("--strategy is random, level-K or trend");
+  if (spec === "counter") return async (name) => R.counterGuess(await R.rounds(10), name);
+  throw new Error("--strategy is random, level-K or counter");
 }
 
 /** A round as text: its phase, each player and, once revealed, the target. `now` is phaseAt the current epoch. */

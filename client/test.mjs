@@ -49,6 +49,15 @@ test("winners are picked as the template does: closest to the target, ties share
   assert.deepEqual(R.winners(r(null)), []);
 });
 
+test("counter replies best to the others' latest revealed guesses, ignoring its own", () => {
+  const r = (...es) => ({ entries: es.map(([name, guess]) => ({ name, guess })) });
+  // Newest first: bob's 33 is his latest; carol's sealed guess doesn't count, so her 15 from before does.
+  const recent = [r(["me", 40], ["bob", 33], ["carol", null]), r(["bob", 90], ["carol", 15], ["dave", 22])];
+  assert.equal(R.counterGuess(recent, "me"), 14); // 2 × 70 / (3 × 3 + 1)
+  assert.equal(R.counterGuess([r(["me", 50])], "me"), 33);
+  assert.equal(R.counterGuess([], "me"), 33);
+});
+
 test("each call declares the round it writes and the player card it reads", async () => {
   const fetchReal = globalThis.fetch;
   // Just enough of the component's substate for the client to learn its resources.
