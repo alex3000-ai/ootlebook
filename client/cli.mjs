@@ -12,7 +12,7 @@
 //   reveal --account A --name N [<round>]   open a saved guess while its round takes reveals (default: the one now)
 //   settle --account A <round>              pick a finished round's winners (anyone may)
 //   claim --account A --name N <round>      take your prize, settling the round first if nobody has
-//   play --account A --name N --strategy S [--every 300]
+//   play --account A --name N --strategy S [--every 300]   (checks about every 300 s, randomised)
 //        play every round until stopped: reveal saved guesses, settle and claim, seal the next guess.
 //        S: random, level-K (50 × (2/3)^K: level-1 guesses 33) or trend (two-thirds of the last round's target)
 //
@@ -128,7 +128,9 @@ async function main(argv) {
       for (;;) {
         await playRound(name, pick, (what, call) => send(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${what}`, call)).catch((e) => log(`error: ${e.message}`));
         if (flags.once) break;
-        await new Promise((ok) => setTimeout(ok, 1000 * Number(flags.every ?? 300)));
+        // Randomised, so players started together don't all open a round at once: the second guess to land on a round
+        // that didn't exist when it was built is refused (and pays its fee).
+        await new Promise((ok) => setTimeout(ok, 1000 * Number(flags.every ?? 300) * (0.5 + Math.random())));
       }
       break;
     }
