@@ -14,13 +14,13 @@ export const MAX_GUESS = 100;
 export const validName = (name) => /^[a-z0-9][a-z0-9_-]{1,31}$/.test(name ?? "");
 export const validGuess = (g) => /^\d{1,3}$/.test(String(g)) && Number(g) <= MAX_GUESS;
 
-/** The deployment (../deployments/esmeralda.json, or the file OOTLEBOOK_DEPLOYMENT names); OOTLEBOOK_COMPONENT
- *  and OOTLE_INDEXER override its component and indexer. */
+/** The deployment: ../deployments/<OOTLEBOOK_NETWORK>.json (esmeralda unless set), or the file OOTLEBOOK_DEPLOYMENT
+ *  names; OOTLEBOOK_COMPONENT and OOTLE_INDEXER override its component and indexer. */
 export function deployment() {
-  const path = process.env.OOTLEBOOK_DEPLOYMENT || join(HERE, "..", "deployments", "esmeralda.json");
+  const path = process.env.OOTLEBOOK_DEPLOYMENT || join(HERE, "..", "deployments", `${process.env.OOTLEBOOK_NETWORK || "esmeralda"}.json`);
   const file = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
   const hub = process.env.OOTLEBOOK_COMPONENT || file.component;
-  if (!hub) throw new Error("no Ootlebook component configured (deployments/esmeralda.json or OOTLEBOOK_COMPONENT)");
+  if (!hub) throw new Error(`no Ootlebook component configured (${path} or OOTLEBOOK_COMPONENT)`);
   return { ...file, hub, indexer: (process.env.OOTLE_INDEXER || file.indexer || "https://ootle-indexer-a.tari.com").replace(/\/+$/, "") };
 }
 

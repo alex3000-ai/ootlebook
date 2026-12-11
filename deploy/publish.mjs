@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Publishes the Ootlebook template and creates its component through a local wallet daemon, recording both in
-// deployments/esmeralda.json. Dry-runs by default; --live spends. Every setting is fixed forever once created.
+// Publishes the Ootlebook template and creates its component through a local wallet daemon on the same network,
+// recording both in deployments/<network>.json. Dry-runs by default; --live spends. Every setting is fixed forever.
 //   PATH="$HOME/.cargo/bin:$PATH" cargo build --release --target wasm32-unknown-unknown -p ootlebook
-//   node deploy/publish.mjs --account A [--stake µT] [--period E] [--live]
+//   node deploy/publish.mjs --account A [--network esmeralda|mainnet] [--stake µT] [--period E] [--live]
 //   --stake is what every guess stakes (default 100000 µT, 0.1 tTARI); --period is how many epochs each phase of a
 //   round lasts (default 1: on Esmeralda an epoch is about an hour and a half).
 //   --create-only skips publishing and creates from the template already recorded.
@@ -13,10 +13,17 @@ import { fileURLToPath } from "node:url";
 import { accountInfo, callFunction, cbor, parseArgs, publishTemplate, submitInstructions, TARI, usage, walletd } from "../client/tx.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PATH = join(ROOT, "deployments", "esmeralda.json");
+const INDEXERS = { esmeralda: "https://ootle-indexer-a.tari.com", mainnet: "https://indexer-a.ootle.tari.com" };
 const WASM = join(ROOT, "target/wasm32-unknown-unknown/release/ootlebook.wasm");
 const { flags } = parseArgs(process.argv.slice(2));
 if (!flags.account) usage(import.meta.url, "missing");
+const network = flags.network ?? "esmeralda";
+const indexer = INDEXERS[network] ?? usage(import.meta.url, "network");
+const PATH = join(ROOT, "deployments", `${network}.json`);
+const rpc = walletd();
+// The wallet must be on the network the deployment is for: a publish goes wherever the wallet is.
+const walletNetwork = (await rpc("settings.get", {})).network?.name;
+if (walletNetwork !== network) throw new Error(`the wallet daemon is on ${walletNetwork}, not ${network}: set WALLETD_URL to the ${network} wallet`);
 const live = flags.live === true;
 const settings = { stake: BigInt(flags.stake ?? 100_000), period: BigInt(flags.period ?? 1) };
 
@@ -25,7 +32,6 @@ function save() {
   mkdirSync(dirname(PATH), { recursive: true });
   writeFileSync(PATH, JSON.stringify(dep, (_, v) => (typeof v === "bigint" ? String(v) : v), 2) + "\n");
 }
-const rpc = walletd();
 
 if (!flags["create-only"]) {
   const p = await publishTemplate(rpc, { wasm: WASM, account: flags.account, live });
@@ -33,14 +39,14 @@ if (!flags["create-only"]) {
     console.log(`publish: dry run fee ${p.dry_run_fee} µT for a ${(readFileSync(WASM).length / 1024).toFixed(0)} KiB template. Add --live to publish and create.`);
     process.exit(0);
   }
-  Object.assign(dep, { network: "esmeralda", indexer: "https://ootle-indexer-a.tari.com", template: p.template, transactions: { publish: p.transaction_id } });
+  Object.assign(dep, { network, indexer, template: p.template, transactions: { publish: p.transaction_id } });
   save();
   console.log(`published ${p.template} in ${p.transaction_id} (fee ${p.fee} µT)`);
 }
 
 const acct = await accountInfo(rpc, flags.account);
 const r = await submitInstructions(rpc, {
-  feeAccount: acct.component, signerIndex: acct.index, live, ceiling: Number(flags["max-fee"] ?? 30_000),
+  feeAccount: acct.component, signerIndex: acct.index, live, indexer, ceiling: Number(flags["max-fee"] ?? 30_000),
   instructions: [callFunction(dep.template, "new", [cbor.resource(TARI), ...Object.values(settings).map(cbor.uint)])],
 });
 if (!live) {
@@ -54,6 +60,7 @@ Object.assign(dep, { deployed: new Date().toISOString().slice(0, 10), component,
 dep.transactions.create = r.transaction_id;
 save();
 // Record the resources the component created, read back from the indexer.
+process.env.OOTLEBOOK_NETWORK = network;
 const { game } = await import("../client/rounds.mjs");
 delete dep.resources;
 for (let i = 0; i < 30 && !dep.resources; i++) {

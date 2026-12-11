@@ -101,11 +101,12 @@ export const feeWithMargin = (fee) => Math.ceil(fee * 1.25) + 500;
  * declare beyond those it detects. Declare writes correctly: a dry run accepts a write to a read-only input,
  * but the network rejects it (and still charges the fee). Returns {dry_run, required_fee} or {transaction_id, fee, result}.
  */
-export async function submitInstructions(rpc, { feeAccount, signerIndex, instructions, inputs = [], live, ceiling = 15_000, network = 0x26, indexer = "https://ootle-indexer-a.tari.com" }) {
-  // Transactions expire: allow a few epochs from now, as walletd does for manifests.
-  const stats = await (await fetch(`${indexer}/epoch-manager/stats`, { headers: { accept: "application/json" } })).json();
-  const maxEpoch = Number(stats.current_epoch) + 3;
-  if (!Number.isSafeInteger(maxEpoch)) throw new Error("could not read the current epoch from the indexer");
+export async function submitInstructions(rpc, { feeAccount, signerIndex, instructions, inputs = [], live, ceiling = 15_000, indexer = "https://ootle-indexer-a.tari.com" }) {
+  // A transaction names its network (a wallet on another one refuses it) and expires: allow a few epochs from now,
+  // as walletd does for manifests. The indexer says both.
+  const net = await (await fetch(`${indexer}/network`, { headers: { accept: "application/json" } })).json();
+  const network = Number(net.network_byte), maxEpoch = Number(net.epoch) + 3;
+  if (!Number.isInteger(network) || !Number.isSafeInteger(maxEpoch)) throw new Error("could not read the network and epoch from the indexer");
   const req = (maxFee, dryRun) => ({
     transaction: unsigned({ feeAccount, maxFee, instructions, inputs, dryRun, network, maxEpoch }),
     seal_signer: { Derived: { index: signerIndex, key_branch: "account" } },

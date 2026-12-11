@@ -114,13 +114,13 @@ test("rejection finds a failure anywhere in a result, and nothing in a success",
 async function fakeSubmit({ fee = 4000, outcome = { Accept: {} }, ceiling, live = true } = {}) {
   const calls = [];
   const rpc = async (method, params) => {
-    calls.push({ method, maxFee: params?.transaction?.V1?.fee_instructions?.[0] });
+    calls.push({ method, maxFee: params?.transaction?.V1?.fee_instructions?.[0], network: params?.transaction?.V1?.network, maxEpoch: params?.transaction?.V1?.max_epoch });
     if (method === "transactions.submit_dry_run") return { required_fees: fee, result: outcome };
     if (method === "transactions.submit") return { transaction_id: "t1" };
     return { status: "Accepted", final_fee: fee };
   };
   const real = globalThis.fetch;
-  globalThis.fetch = async () => ({ json: async () => ({ current_epoch: 100 }) });
+  globalThis.fetch = async () => ({ json: async () => ({ network: "esmeralda", network_byte: 38, epoch: 100 }) });
   try {
     return { result: await submitInstructions(rpc, { feeAccount: "component_" + "aa".repeat(32), signerIndex: 0, instructions: [], live, ceiling }), calls };
   } catch (e) {
@@ -136,6 +136,8 @@ test("submit: the real transaction pays the dry run's fee with margin", async ()
   assert.equal(result.transaction_id, "t1");
   assert.equal(feeWithMargin(4000), 5500);
   assert.deepEqual(submitted(calls)[0].maxFee.CallMethod.args, [{ Literal: h(cbor.uint(5500)) }]);
+  assert.equal(submitted(calls)[0].network, 38, "the network the indexer serves");
+  assert.equal(submitted(calls)[0].maxEpoch, 103, "valid for three epochs");
 });
 
 test("submit: a rejected dry run, or one above the ceiling, sends nothing", async () => {

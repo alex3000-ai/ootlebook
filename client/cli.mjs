@@ -17,8 +17,8 @@
 //        S: random, level-K (50 × (2/3)^K: level-1 guesses 33) or trend (two-thirds of the last round's target)
 //
 // Environment: WALLETD_URL (default http://127.0.0.1:5100/json_rpc), WALLETD_TOKEN or WALLETD_TOKEN_FILE,
-// OOTLE_INDEXER, OOTLEBOOK_COMPONENT (default from ../deployments/esmeralda.json), OOTLEBOOK_SEALS (where salts are
-// kept). --max-fee raises the fee ceiling (default 15000 µT).
+// OOTLEBOOK_NETWORK (esmeralda or mainnet: which ../deployments/<network>.json to play), OOTLE_INDEXER,
+// OOTLEBOOK_COMPONENT, OOTLEBOOK_SEALS (where salts are kept). --max-fee raises the fee ceiling (default 15000 µT).
 
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
