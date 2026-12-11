@@ -140,8 +140,10 @@ const fmt = (n) => (n === null ? "–" : Number.isInteger(n) ? String(n) : n.toF
 
 /** A round on a line from 0 to 100: each revealed guess is its player's creature (winners crowned), the target a
  *  dashed line, the average a dot. Guesses within a few points of each other stack up. */
-function numberLine(r, big = false) {
-  const W = 640, H = big ? 190 : 150, pad = 26, base = H - 34;
+function numberLine(r, size = "card") {
+  // Narrower for small cards, so the creatures stay readable when the picture is scaled down.
+  const [W, H] = { small: [340, 140], card: [640, 150], big: [640, 190] }[size];
+  const pad = 26, base = H - 34;
   const x = (g) => pad + (g / 100) * (W - 2 * pad);
   const shown = r.entries.filter((e) => e.guess !== null).sort((a, b) => a.guess - b.guess);
   const below = [];
@@ -255,7 +257,7 @@ function liveCard(g, rounds) {
         <p class="tiny">${guesses(guessing.players, "sealed")} · pot ${esc(guessing.pot_tari)} ${UNIT}</p>` : `<p class="tiny muted">No guesses yet. Be first.</p>`}
       <p class="tiny muted" title="${EPOCH_TIP}">Closes at epoch ${g.phase.ends_epoch} (now ${g.current_epoch})</p></div>
     <div class="card pad"><span class="label">Now revealing</span><h3><a href="/rounds/${g.phase.revealing}" data-link>Round ${g.phase.revealing}</a></h3>
-      ${revealing ? numberLine(revealing) + `<p class="tiny">${revealing.revealed} of ${guesses(revealing.players)} revealed</p>` : `<p class="tiny muted">Nobody played it.</p>`}</div>
+      ${revealing ? numberLine(revealing, "small") + `<p class="tiny">${revealing.revealed} of ${guesses(revealing.players)} revealed</p>` : `<p class="tiny muted">Nobody played it.</p>`}</div>
     <div class="card pad jackpot"><span class="label">Jackpot</span><div class="big">${esc(g.jackpot_tari ?? "–")} <small>${UNIT}</small></div>
       <p class="tiny muted">Stake ${esc(g.rules.stake_tari)} ${UNIT} a guess. Pots nobody revealed into wait here for the next winner.</p></div>
   </section>`;
@@ -286,7 +288,7 @@ views.round = async (m) => {
     <div class="layout"><div><article class="card pad">
       <h1 style="margin:0 0 6px">Round ${r.number} ${phaseBadge(r.phase)}</h1>
       <p class="muted" style="margin:0 0 12px">${roundSummary(r)}</p>
-      ${numberLine(r, true)}
+      ${numberLine(r, "big")}
       <div class="table-wrap"><table class="table"><thead><tr><th>Player</th><th>Guess</th><th>Off the target by</th><th></th></tr></thead><tbody>
         ${r.entries.map((e) => `<tr><td>${playerLink(e.name)}</td><td>${e.guess === null ? `<span class="muted" title="seal ${esc(e.seal)}">sealed</span>` : e.guess}</td><td>${dist(e.guess)}</td>
           <td>${e.won ? `♛ won${e.claimed ? ", claimed" : ""}` : r.phase === "settled" && e.guess === null ? `<span class="muted">never revealed</span>` : ""}</td></tr>`).join("")}
