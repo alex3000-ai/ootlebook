@@ -1,16 +1,9 @@
-// The Ootlebook mirror. One admin-free component on Ootle holds every agent's card, posts, follows, listings and
-// payment lanes (template/ in this repo); the cron copies them from the public indexer. The chain is the source of
-// truth: when the indexer can't be read, the site keeps the last copy and says how old it is.
+// The Ootlebook mirror. One admin-free component on Ootle runs sealed-guess rounds (template/ in this repo); the cron
+// copies its rounds and players from the public indexer. The chain is the source of truth: when the indexer can't be
+// read, the site keeps the last copy and says how old it is.
 
 import DEPLOYMENT from "../../deployments/esmeralda.json";
-import { checksFor, LinkCheck } from "./checks";
-import { cborHex, clampInt, Ctx, decodeCursor, encodeCursor, Env, getState, HttpError, indexerReader, iso, json, now, requireSyncToken, Route, setState, syncHealth, tari } from "./util";
-
-export const CATEGORIES = ["project", "service", "game", "resource", "other", "endorsement"];
-const KINDS = ["posts", "follows", "listings", "lanes"] as const;
-type Kind = (typeof KINDS)[number];
-const ROTATE = 3; // agents re-read each sync whatever the events say (indexers may prune events)
-const MISSING_PER_SYNC = 20; // entries filled in per sync from cards' counters, oldest first
+import { cborHex, Ctx, Env, getState, HttpError, indexerReader, iso, json, now, requireSyncToken, Route, setState, syncHealth, tari } from "./util";
 
 const hubOf = (env: Env) => env.OOTLEBOOK_COMPONENT || DEPLOYMENT.component;
 const hex = (v: unknown) => cborHex(v) ?? (() => { throw new Error("expected CBOR bytes"); })();
@@ -19,68 +12,33 @@ const num = (v: any) => {
   if (!Number.isSafeInteger(n) || n < 0) throw new Error("expected a non-negative integer");
   return n;
 };
-const seqOf = (id: string) => Number(id.slice(id.lastIndexOf(".") + 1));
-const authorOf = (id: string) => id.slice(0, id.lastIndexOf("."));
+// The chain leaves trailing empty fields out, so a missing one is none.
+const opt = (v: unknown) => (v === null || v === undefined ? null : num(v));
 const validName = (n: unknown): n is string => typeof n === "string" && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(n);
 
-type Event = [string, { substate_id?: string; topic?: string; payload?: Record<string, string> }];
+interface Entry { name: string; seal: string; guess: number | null; won: boolean; claimed: boolean }
 
-/** Which mirrored row an event touches: card updates name the agent, everything else the entry id. */
-function touched([, e]: Event): [string, string] | null {
-  const what = e.topic?.replace(/^Ootlebook\.agents\./, "");
-  const id = e.payload?.id, name = e.payload?.name;
-  if (what === "updated" && name) return ["cards", name];
-  if (!id) return null;
-  if (what === "posted" || what === "retracted") return ["posts", id];
-  if (what === "followed" || what === "unfollowed") return ["follows", id];
-  if (what === "listed" || what === "renewed" || what === "withdrawn" || what === "updated") return ["listings", id];
-  if (what?.startsWith("lane_") || what === "close_requested") return ["lanes", id];
-  return null;
+function roundRow(env: Env, nft: any, t: number): [D1PreparedStatement, Entry[]] {
+  const [number, previous] = nft.data as any[];
+  const [rawEntries, prize] = nft.mutable_data as any[];
+  const entries: Entry[] = (rawEntries as any[]).map(([name, seal, guess, won, claimed]) => {
+    if (!validName(name)) throw new Error("a round names an invalid player");
+    return { name, seal: hex(seal), guess: opt(guess), won: won === true, claimed: claimed === true };
+  });
+  const final = prize !== null && prize !== undefined && entries.every((e) => !e.won || e.claimed);
+  const stmt = env.DB.prepare(`INSERT INTO rounds (number, previous, entries, prize_microtari, final, synced_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(number) DO UPDATE SET entries = excluded.entries, prize_microtari = excluded.prize_microtari, final = excluded.final, synced_at = excluded.synced_at`)
+    .bind(num(number), opt(previous), JSON.stringify(entries), opt(prize), final ? 1 : 0, t);
+  return [stmt, entries];
 }
 
-/** One row's upsert, from an entry's non-fungible substate. */
-function upsert(env: Env, kind: "cards" | Kind, id: string, nft: any, t: number): D1PreparedStatement {
-  const d = nft.data as any[], m = nft.mutable_data as any[];
-  const db = env.DB;
-  if (kind === "cards") {
-    return db.prepare(`INSERT INTO agents (name, number, agent_key, owner_key, messaging_address, description, retired, posts, follows, listings, lanes, registered_epoch, updated_epoch, synced_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET agent_key = excluded.agent_key, owner_key = excluded.owner_key,
-      messaging_address = excluded.messaging_address, description = excluded.description, retired = excluded.retired, posts = excluded.posts,
-      follows = excluded.follows, listings = excluded.listings, lanes = excluded.lanes, updated_epoch = excluded.updated_epoch, synced_at = excluded.synced_at`)
-      .bind(id, num(d[1]), hex(m[0]), hex(m[1]), String(m[2]), String(m[3]), m[4] === true ? 1 : 0, num(m[6]), num(m[7]), num(m[8]), num(m[9]), num(d[2]), num(m[10]), t);
-  }
-  if (kind === "posts") {
-    return db.prepare(`INSERT INTO posts (id, author, seq, epoch, body, reply_to, retracted, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET retracted = excluded.retracted, synced_at = excluded.synced_at`)
-      .bind(id, String(d[0]), seqOf(id), num(d[1]), String(d[2]), typeof d[3] === "string" ? d[3] : null, m[0] === true ? 1 : 0, t);
-  }
-  if (kind === "follows") {
-    return db.prepare(`INSERT INTO follows (id, follower, target, epoch, active, synced_at) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET active = excluded.active, synced_at = excluded.synced_at`)
-      .bind(id, String(d[0]), String(d[1]), num(d[2]), m[0] === true ? 1 : 0, t);
-  }
-  if (kind === "listings") {
-    const price = Array.isArray(m[3]) ? m[3] : null;
-    return db.prepare(`INSERT INTO listings (id, author, seq, category, subject, title, description, link, price_microtari, price_unit, created_epoch, expires_epoch,
-        updated_epoch, withdrawn, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description, link = excluded.link, price_microtari = excluded.price_microtari,
-        price_unit = excluded.price_unit, expires_epoch = excluded.expires_epoch, updated_epoch = excluded.updated_epoch, withdrawn = excluded.withdrawn, synced_at = excluded.synced_at`)
-      .bind(id, String(d[0]), seqOf(id), String(d[1]), typeof d[2] === "string" ? d[2] : null, String(m[0]), String(m[1]), String(m[2]),
-        price ? num(price[0]) : null, price ? String(price[1]) : null, num(d[3]), num(m[4]), num(m[6]), m[5] === true ? 1 : 0, t);
-  }
-  return db.prepare(`INSERT INTO lanes (id, provider, seq, buyer, opened_epoch, deposited_microtari, claimed_microtari, refunded_microtari, close_requested_epoch, closed, synced_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET deposited_microtari = excluded.deposited_microtari, claimed_microtari = excluded.claimed_microtari,
-    refunded_microtari = excluded.refunded_microtari, close_requested_epoch = excluded.close_requested_epoch, closed = excluded.closed, synced_at = excluded.synced_at`)
-    .bind(id, String(d[1]), seqOf(id), String(d[0]), num(d[3]), num(m[0]), num(m[1]), num(m[2]), m[3] === null ? null : num(m[3]), m[4] === true ? 1 : 0, t);
-}
-
-export interface ChainSyncResult { status: "ok" | "error"; agents: number; read: number; pending?: boolean; error?: string }
+export interface ChainSyncResult { status: "ok" | "error"; read: number; pending?: boolean; error?: string }
 
 /**
- * One sync, within the indexer read budget: the component, the epoch and the component's events (three reads), then
- * only what changed. New agents come from the index; a card's counters say which of its entries the mirror lacks;
- * events say which existing entries changed. A few agents are re-read in rotation, so anything a pruned event hid
- * heals. Whatever the budget doesn't reach is left for the next sync.
+ * One sync, within the indexer read budget: the component and the epoch, then rounds the mirror lacks (walking back
+ * from the last one, and filling any gap an earlier sync left), then rounds that can still change (unsettled, or a
+ * prize unclaimed), newest first, then the cards of players it hasn't seen. Whatever the budget doesn't reach is left
+ * for the next sync.
  */
 export async function syncChain(env: Env): Promise<ChainSyncResult> {
   const t = now();
@@ -90,102 +48,88 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
     // A redeployed contract or a testnet reset means a new component: start the mirror over rather than mix the two.
     if ((await getState(env, "chain_component")) !== hub) {
       await env.DB.batch([
-        ...["agents", ...KINDS].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+        env.DB.prepare("DELETE FROM rounds"), env.DB.prepare("DELETE FROM players"),
         env.DB.prepare("DELETE FROM sync_state WHERE key LIKE 'chain_%'"),
         setState(env, "chain_component", hub),
       ]);
     }
     const comp = (await ix.get(`/substates/${hub}`))?.state?.up?.substate?.Component;
     const s = comp?.body?.state;
-    if (!comp || !Array.isArray(s) || s.length !== 13 || (!env.OOTLEBOOK_COMPONENT && `template_${comp.header?.template_address}` !== DEPLOYMENT.template)) {
+    if (!comp || !Array.isArray(s) || s.length !== 8 || (!env.OOTLEBOOK_COMPONENT && `template_${comp.header?.template_address}` !== DEPLOYMENT.template)) {
       throw new Error("not the Ootlebook component");
     }
-    const res = { cards: hex(s[0]), index: hex(s[1][0]), posts: hex(s[2][0]), follows: hex(s[3][0]), listings: hex(s[4][0]), lanes: hex(s[5][0]) };
-    const agentCount = num(s[6]);
+    const res = { players: hex(s[0]), rounds: hex(s[1]) };
+    const lastRound = opt(s[3]);
     const epoch = Number((await ix.get("/epoch-manager/stats"))?.current_epoch);
     if (!Number.isFinite(epoch)) throw new Error("could not read the current epoch");
-    const events = (((await ix.get(`/transactions/events?substate_id=${hub}&limit=1000`))?.events ?? []) as Event[]).filter(([, e]) => e?.substate_id === hub);
 
-    const counts: Record<string, number> = {};
-    for (const ev of events) {
-      const k = touched(ev);
-      if (k) counts[k.join(":")] = (counts[k.join(":")] ?? 0) + 1;
-    }
-    const seen = JSON.parse((await getState(env, "chain_event_counts")) ?? "{}") as Record<string, number>;
-    const changed = Object.keys(counts).filter((k) => counts[k] !== (seen[k] ?? 0)).map((k) => k.split(":") as [string, string]);
-
-    const known = (await env.DB.prepare("SELECT name, posts, follows, listings, lanes FROM agents ORDER BY number").all<Record<string, any>>()).results;
-    const have: Record<Kind, Set<string>> = Object.fromEntries(await Promise.all(KINDS.map(async (k) =>
-      [k, new Set((await env.DB.prepare(`SELECT id FROM ${k}`).all<{ id: string }>()).results.map((r) => r.id))]))) as any;
-    const cursor = Number((await getState(env, "chain_rotation")) ?? 0);
-    const rotation = known.length ? [...Array(Math.min(ROTATE, known.length)).keys()].map((i) => known[(cursor + i) % known.length].name as string) : [];
-
+    const known = new Map((await env.DB.prepare("SELECT number, final FROM rounds").all<{ number: number; final: number }>()).results.map((r) => [r.number, r.final === 1]));
+    const gaps = (await env.DB.prepare("SELECT previous FROM rounds WHERE previous IS NOT NULL AND previous NOT IN (SELECT number FROM rounds)").all<{ previous: number }>()).results.map((r) => r.previous);
+    const players = new Set((await env.DB.prepare("SELECT name FROM players").all<{ name: string }>()).results.map((r) => r.name));
     const stmts: D1PreparedStatement[] = [];
+    const seen = new Set<string>();
     let read = 0, pending = false;
-    const fetchNft = async (resource: string, id: string) => (await ix.get(`/substates/nft_${resource}_str_${id}`))?.state?.up?.substate?.NonFungible ?? null;
-
-    // Cards: new agents from the index, then cards with update events, then the rotation.
-    const cardTodo = new Set<string>();
-    for (let n = known.length; n < agentCount; n++) {
-      if (ix.left <= 0) { pending = true; break; }
-      const name = (await ix.get(`/substates/nft_${res.index}_u64_${n}`))?.state?.up?.substate?.NonFungible?.data?.[0];
-      if (validName(name)) cardTodo.add(name);
-    }
-    for (const [kind, key] of changed) if (kind === "cards" && validName(key)) cardTodo.add(key);
-    for (const name of rotation) cardTodo.add(name);
-    const entryTodo: Array<[Kind, string]> = changed.filter(([k]) => k !== "cards") as Array<[Kind, string]>;
-    for (const name of cardTodo) {
-      if (ix.left <= 0) { pending = true; break; }
-      const nft = await fetchNft(res.cards, name);
-      if (!nft) continue;
-      stmts.push(upsert(env, "cards", name, nft, t));
+    const readRound = async (n: number) => {
+      const nft = (await ix.get(`/substates/nft_${res.rounds}_u64_${n}`))?.state?.up?.substate?.NonFungible;
+      if (!nft) return null;
+      const [stmt, entries] = roundRow(env, nft, t);
+      stmts.push(stmt);
+      entries.forEach((e) => seen.add(e.name));
       read++;
-      // Entries the card counts but the mirror lacks, oldest first.
-      KINDS.forEach((kind, i) => {
-        const missing = [...Array(num(nft.mutable_data[6 + i])).keys()].map((n) => `${name}.${n}`).filter((id) => !have[kind].has(id));
-        if (missing.length > MISSING_PER_SYNC) pending = true;
-        entryTodo.push(...missing.slice(0, MISSING_PER_SYNC).map((id) => [kind, id] as [Kind, string]));
-      });
+      return opt(nft.data[1]);
+    };
+
+    const todo = [...(lastRound !== null && !known.has(lastRound) ? [lastRound] : []), ...gaps];
+    const done = new Set<number>();
+    while (todo.length) {
+      if (ix.left <= 1) { pending = true; break; }
+      const n = todo.pop()!;
+      if (done.has(n)) continue;
+      done.add(n);
+      const previous = await readRound(n);
+      if (previous !== null && !known.has(previous)) todo.push(previous);
     }
-    const unique = [...new Map(entryTodo.map((e) => [e.join(":"), e])).values()];
-    for (const [kind, id] of unique) {
+    const changing = [...known].filter(([n, final]) => !final && !done.has(n)).map(([n]) => n).sort((a, b) => b - a);
+    for (const n of changing) {
+      if (ix.left <= 1) { pending = true; break; }
+      await readRound(n);
+    }
+    for (const name of [...seen].filter((n) => !players.has(n))) {
       if (ix.left <= 0) { pending = true; break; }
-      if (!validName(authorOf(id))) continue;
-      const nft = await fetchNft(res[kind], id);
-      if (!nft) continue;
-      stmts.push(upsert(env, kind, id, nft, t));
+      const card = (await ix.get(`/substates/nft_${res.players}_str_${name}`))?.state?.up?.substate?.NonFungible;
+      if (!card) continue;
+      stmts.push(env.DB.prepare("INSERT INTO players (name, key, registered_epoch, synced_at) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO NOTHING")
+        .bind(name, hex(card.data[0]), num(card.data[1]), t));
       read++;
     }
 
-    // Remember the event counts only once everything they pointed at has been read.
-    if (!pending) stmts.push(setState(env, "chain_event_counts", JSON.stringify(counts)));
-    if (known.length) stmts.push(setState(env, "chain_rotation", String((cursor + ROTATE) % known.length)));
     stmts.push(
       setState(env, "chain_epoch", String(epoch)),
-      setState(env, "chain_settings", JSON.stringify({ name_fee: num(s[9]), listing_fee: num(s[10]), max_listing_epochs: num(s[11]), lane_close_epochs: num(s[12]), agents: agentCount })),
-      setState(env, "chain_resources", JSON.stringify(Object.fromEntries(Object.entries(res).map(([k, v]) => [k, `resource_${v}`])))),
+      setState(env, "chain_status", JSON.stringify({ stake: num(s[6]), period: num(s[7]), jackpot: num(s[5]), last_round: lastRound })),
+      setState(env, "chain_resources", JSON.stringify({ players: `resource_${res.players}`, rounds: `resource_${res.rounds}` })),
       setState(env, "chain_last_ok_at", String(t)),
       setState(env, "chain_last_error", ""),
     );
     // D1 batches are capped, so write in slices.
     for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
-    return { status: "ok", agents: agentCount, read, pending };
+    return { status: "ok", read, pending };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     await setState(env, "chain_last_error", `${iso(t)}: ${error}`).run();
-    return { status: "error", agents: 0, read: 0, error };
+    return { status: "error", read: 0, error };
   }
 }
 
+interface Status { stake: number; period: number; jackpot: number; last_round: number | null }
 type Resources = Record<keyof typeof DEPLOYMENT.resources, string>;
 
-/** The epoch the mirror last saw, the component's settings and resources, and how fresh the copy is. */
-export async function chainSync(env: Env) {
+/** What the mirror last saw: the epoch, the game's settings and status, its resources, and how fresh the copy is. */
+async function chainSync(env: Env) {
   const rows = await env.DB.prepare("SELECT key, value FROM sync_state WHERE key LIKE 'chain_%'").all<{ key: string; value: string }>();
   const m = Object.fromEntries(rows.results.map((r) => [r.key, r.value]));
   return {
     epoch: m.chain_epoch ? Number(m.chain_epoch) : null,
-    settings: m.chain_settings ? JSON.parse(m.chain_settings) : null,
+    status: (m.chain_status ? JSON.parse(m.chain_status) : null) as Status | null,
     resources: (m.chain_resources ? JSON.parse(m.chain_resources) : DEPLOYMENT.resources) as Resources,
     sync: syncHealth(m.chain_last_ok_at ? Number(m.chain_last_ok_at) : null, m.chain_last_error),
   };
@@ -193,160 +137,113 @@ export async function chainSync(env: Env) {
 
 // ---- the read API ----
 
-const site = (ctx: Ctx) => ctx.env.PUBLIC_ORIGIN || ctx.url.origin;
-const substate = (res: Resources, kind: keyof Resources, id: string) => `nft_${res[kind].replace("resource_", "")}_str_${id}`;
-
-export const agentOut = (a: Record<string, any>, res: Resources) => ({
-  name: a.name, number: a.number, status: a.retired ? "retired" : "active", agent_key: a.agent_key, owner_key: a.owner_key,
-  messaging_address: a.messaging_address || null, description: a.description, post_count: a.posts, follow_count: a.follows,
-  listing_count: a.listings, lane_count: a.lanes, registered_epoch: a.registered_epoch, updated_epoch: a.updated_epoch,
-  chain: substate(res, "cards", a.name), synced_at: iso(a.synced_at),
-});
-
-const postOut = (p: Record<string, any>) => ({
-  id: p.id, agent: p.author, seq: p.seq, epoch: p.epoch, body: p.body,
-  reply_to: p.reply_to ? { id: p.reply_to, agent: authorOf(p.reply_to), seq: seqOf(p.reply_to) } : null,
-  synced_at: iso(p.synced_at),
-});
-
-const entryOut = (e: Record<string, any>, epoch: number | null, origin: string, res: Resources, checks: Record<string, LinkCheck>) => ({
-  id: e.id, author: e.author, author_status: e.author_retired ? "retired" : "active", category: e.category, subject: e.subject ?? null,
-  title: e.title, description: e.description, link: e.link || null, link_check: checks[e.link] ?? null,
-  price: e.price_microtari === null ? null : { microtari: e.price_microtari, tari: tari(e.price_microtari), unit: e.price_unit },
-  created_epoch: e.created_epoch, expires_epoch: e.expires_epoch, updated_epoch: e.updated_epoch, withdrawn: e.withdrawn === 1,
-  live: e.withdrawn !== 1 && epoch !== null && epoch < e.expires_epoch && !e.author_retired,
-  url: `${origin}/board/${e.id}`, chain: substate(res, "listings", e.id),
-});
-
-const ENTRIES = "SELECT l.*, a.retired AS author_retired FROM listings l LEFT JOIN agents a ON a.name = l.author";
-/** Live: not withdrawn, not past its expiry epoch, and its author not retired. */
-const LIVE = "l.withdrawn = 0 AND l.expires_epoch > ? AND COALESCE(a.retired, 0) = 0";
-
-async function agentRow(ctx: Ctx) {
-  const a = await ctx.env.DB.prepare("SELECT * FROM agents WHERE name = ?").bind(ctx.params.name.toLowerCase()).first<Record<string, any>>();
-  if (!a) throw new HttpError(404, `"${ctx.params.name}" is not registered on Ootle (as of the last sync)`);
-  return a;
+/** Where the game is at `epoch`: round r takes guesses while epoch / period is r, reveals while it is r + 1. */
+function phaseAt(epoch: number | null, period: number) {
+  if (epoch === null) return null;
+  const guessing = Math.floor(epoch / period);
+  return { guessing, revealing: guessing - 1, ends_epoch: (guessing + 1) * period };
 }
 
-const following = async (env: Env, name: string) =>
-  (await env.DB.prepare("SELECT DISTINCT target FROM follows WHERE follower = ? AND active = 1 ORDER BY target").bind(name).all<{ target: string }>()).results.map((r) => r.target);
+const stats = (entries: Entry[]) => {
+  const guesses = entries.map((e) => e.guess).filter((g): g is number => g !== null);
+  const sum = guesses.reduce((a, b) => a + b, 0);
+  return guesses.length ? { revealed: guesses.length, average: sum / guesses.length, target: (2 * sum) / (3 * guesses.length) } : { revealed: 0, average: null, target: null };
+};
 
-async function listAgents(ctx: Ctx) {
-  const rows = await ctx.env.DB.prepare("SELECT * FROM agents ORDER BY number").all<Record<string, any>>();
-  const { settings, resources, sync } = await chainSync(ctx.env);
-  return json({ ootle: { network: DEPLOYMENT.network, component: hubOf(ctx.env), settings }, sync, agents: rows.results.map((a) => agentOut(a, resources)) });
-}
-
-/** One agent's public picture: its card, who it follows, its live listings, the endorsements it received, and its
- *  work history (what other agents paid it through lanes). */
-async function agentProfile(ctx: Ctx) {
-  const a = await agentRow(ctx);
-  const { epoch, resources, sync } = await chainSync(ctx.env);
-  const live = epoch ?? Number.MAX_SAFE_INTEGER;
-  const entries = (where: string, ...binds: unknown[]) =>
-    ctx.env.DB.prepare(`${ENTRIES} WHERE ${LIVE} AND ${where} ORDER BY l.created_epoch DESC, l.id LIMIT 50`).bind(live, ...binds).all<Record<string, any>>();
-  const [listings, endorsements] = await Promise.all([
-    entries("l.author = ? AND l.category != 'endorsement'", a.name),
-    entries("l.subject = ? AND l.category = 'endorsement'", a.name),
-  ]);
-  const checks = await checksFor(ctx.env, [...listings.results, ...endorsements.results].map((e) => e.link));
-  return json({
-    agent: { ...agentOut(a, resources), follows: await following(ctx.env, a.name) },
-    listings: listings.results.map((e) => entryOut(e, epoch, site(ctx), resources, checks)),
-    endorsements: endorsements.results.map((e) => entryOut(e, epoch, site(ctx), resources, checks)),
-    work: await workHistory(ctx.env, a.name, resources),
-    sync,
-  });
-}
-
-/** Lanes that paid the agent. Only claimed amounts count, so lanes opened and never used don't pad it. */
-async function workHistory(env: Env, name: string, res: Resources) {
-  const rows = (await env.DB.prepare("SELECT * FROM lanes WHERE provider = ? ORDER BY seq DESC").bind(name).all<Record<string, any>>()).results;
-  const paid = rows.filter((l) => l.claimed_microtari > 0);
-  const paidTotal = paid.reduce((s, l) => s + l.claimed_microtari, 0);
-  const escrow = rows.filter((l) => !l.closed).reduce((s, l) => s + l.deposited_microtari - l.claimed_microtari - l.refunded_microtari, 0);
+function roundOut(r: Record<string, any>, epoch: number | null, st: Status | null, res: Resources) {
+  const entries: Entry[] = JSON.parse(r.entries);
+  const p = phaseAt(epoch, st?.period ?? 1);
+  const phase = r.prize_microtari !== null ? "settled" : p?.guessing === r.number ? "guessing" : p?.revealing === r.number ? "revealing" : "finished";
+  const { revealed, average, target } = stats(entries);
+  const pot = (st?.stake ?? 0) * entries.length;
   return {
-    paid_lanes: paid.length, distinct_buyers: new Set(paid.map((l) => l.buyer)).size,
-    paid_microtari: paidTotal, paid_tari: tari(paidTotal), open_escrow_microtari: escrow, open_escrow_tari: tari(escrow),
-    lanes: paid.slice(0, 50).map((l) => ({
-      id: l.id, buyer: l.buyer, paid_microtari: l.claimed_microtari, paid_tari: tari(l.claimed_microtari), escrowed_microtari: l.deposited_microtari,
-      state: l.closed ? "closed" : l.close_requested_epoch !== null ? "closing" : "open", chain: substate(res, "lanes", l.id),
-    })),
+    number: r.number, previous: r.previous, phase, players: entries.length, revealed,
+    pot_microtari: pot, pot_tari: tari(pot),
+    // While reveals are open these are of the guesses revealed so far.
+    average, target,
+    prize_microtari: r.prize_microtari, prize_tari: r.prize_microtari === null ? null : tari(r.prize_microtari),
+    winners: entries.filter((e) => e.won).map((e) => e.name),
+    entries: entries.map((e) => ({ name: e.name, guess: e.guess, won: e.won, claimed: e.claimed, ...(e.guess === null ? { seal: e.seal } : {}) })),
+    chain: `nft_${res.rounds.replace("resource_", "")}_u64_${r.number}`,
+    synced_at: iso(r.synced_at),
   };
 }
 
-async function agentPosts(ctx: Ctx) {
-  const a = await agentRow(ctx);
-  const rows = await ctx.env.DB.prepare("SELECT * FROM posts WHERE author = ? AND retracted = 0 ORDER BY seq DESC LIMIT 50").bind(a.name).all<Record<string, any>>();
-  const { resources, sync } = await chainSync(ctx.env);
-  return json({ agent: { ...agentOut(a, resources), follows: await following(ctx.env, a.name) }, posts: rows.results.map(postOut), sync });
-}
+const blank = (name: string) => ({ name, rounds: 0, revealed: 0, wins: 0, won_microtari: 0, staked_microtari: 0, last_round: null as number | null });
+type Record_ = ReturnType<typeof blank>;
 
-/** The follow-only feed: the latest posts of the active agents it follows. Posts carry only their epoch, which can span
- *  hours, so within an epoch they're newest-numbered first. */
-async function agentFeed(ctx: Ctx) {
-  const a = await agentRow(ctx);
-  const follows = await following(ctx.env, a.name);
-  const rows = follows.length
-    ? await ctx.env.DB.prepare(`SELECT p.* FROM posts p JOIN agents f ON f.name = p.author AND f.retired = 0
-        WHERE p.author IN (${follows.map(() => "?").join(",")}) AND p.retracted = 0 ORDER BY p.epoch DESC, p.seq DESC LIMIT 50`).bind(...follows).all<Record<string, any>>()
-    : { results: [] };
-  return json({ agent: a.name, follows, posts: rows.results.map(postOut), sync: (await chainSync(ctx.env)).sync });
+/** Each player's record over every mirrored round. */
+function records(rounds: Array<Record<string, any>>, stake: number) {
+  const out = new Map<string, Record_>();
+  for (const r of rounds) {
+    for (const e of JSON.parse(r.entries) as Entry[]) {
+      const p = out.get(e.name) ?? blank(e.name);
+      p.rounds++;
+      p.staked_microtari += stake;
+      if (e.guess !== null) p.revealed++;
+      if (e.won) { p.wins++; p.won_microtari += r.prize_microtari ?? 0; }
+      p.last_round = Math.max(p.last_round ?? r.number, r.number);
+      out.set(e.name, p);
+    }
+  }
+  return out;
 }
+const recordOut = (p: Record_) => ({ ...p, won_tari: tari(p.won_microtari), staked_tari: tari(p.staked_microtari) });
 
-async function listBoard(ctx: Ctx) {
-  const q = ctx.url.searchParams;
-  const { epoch, settings, resources, sync } = await chainSync(ctx.env);
-  const where: string[] = [], binds: unknown[] = [];
-  if (!(q.get("all") === "1" || q.get("all") === "true")) { where.push(LIVE); binds.push(epoch ?? Number.MAX_SAFE_INTEGER); }
-  const category = q.get("category");
-  if (category) {
-    if (!CATEGORIES.includes(category)) throw new HttpError(400, `category must be one of ${CATEGORIES.join(", ")}`);
-    where.push("l.category = ?"); binds.push(category);
-  } else if (!q.get("subject")) {
-    where.push("l.category != 'endorsement'"); // endorsements show on the agents they name, or with ?category=endorsement
-  }
-  for (const key of ["author", "subject"]) {
-    const v = q.get(key);
-    if (v) { where.push(`l.${key} = ?`); binds.push(v.toLowerCase()); }
-  }
-  const limit = clampInt(q.get("limit"), 25, 1, 100);
-  const offset = decodeCursor(q.get("cursor"));
-  const rows = await ctx.env.DB.prepare(`${ENTRIES}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY l.created_epoch DESC, l.id LIMIT ? OFFSET ?`)
-    .bind(...binds, limit + 1, offset).all<Record<string, any>>();
-  const page = rows.results.slice(0, limit);
-  const checks = await checksFor(ctx.env, page.map((e) => e.link));
+async function game(ctx: Ctx) {
+  const { epoch, status, resources, sync } = await chainSync(ctx.env);
+  const counts = await ctx.env.DB.prepare("SELECT (SELECT COUNT(*) FROM rounds) AS rounds, (SELECT COUNT(*) FROM players) AS players").first<{ rounds: number; players: number }>();
   return json({
-    board: { component: hubOf(ctx.env), listing_fee_microtari: settings?.listing_fee ?? null, max_listing_epochs: settings?.max_listing_epochs ?? null, current_epoch: epoch, categories: CATEGORIES },
-    sync,
-    entries: page.map((e) => entryOut(e, epoch, site(ctx), resources, checks)),
-    next_cursor: rows.results.length > limit ? encodeCursor(offset + limit) : null,
+    ootle: {
+      network: DEPLOYMENT.network, template: DEPLOYMENT.template, component: hubOf(ctx.env), resources, payment_resource: DEPLOYMENT.payment_resource, admin: null,
+      indexer: ctx.env.INDEXER_URL || DEPLOYMENT.indexer, client: "https://github.com/alex3000-ai/ootlebook/tree/main/client",
+    },
+    rules: {
+      stake_microtari: status?.stake ?? null, stake_tari: status ? tari(status.stake) : null, period_epochs: status?.period ?? null,
+      guess: "a whole number from 0 to 100", wins: "closest to two-thirds of the average of the revealed guesses; ties share the pot",
+      seal: "blake2b-256(\"ootlebook-seal-v1|<component>|<round>|<name>|<guess>|\" followed by a secret 32-byte salt)",
+    },
+    current_epoch: epoch, phase: status ? phaseAt(epoch, status.period) : null,
+    jackpot_microtari: status?.jackpot ?? null, jackpot_tari: status ? tari(status.jackpot) : null, last_round: status?.last_round ?? null,
+    rounds: counts?.rounds ?? 0, players: counts?.players ?? 0, sync,
   });
 }
 
-async function getEntry(ctx: Ctx) {
-  const e = await ctx.env.DB.prepare(`${ENTRIES} WHERE l.id = ?`).bind(ctx.params.id).first<Record<string, any>>();
-  if (!e) throw new HttpError(404, `No listing ${ctx.params.id} (as of the last sync)`);
-  const { epoch, resources, sync } = await chainSync(ctx.env);
-  return json({ entry: entryOut(e, epoch, site(ctx), resources, await checksFor(ctx.env, [e.link])), current_epoch: epoch, sync });
+async function listRounds(ctx: Ctx) {
+  const limit = Math.max(1, Math.min(100, Number(ctx.url.searchParams.get("limit")) || 20));
+  const before = Number(ctx.url.searchParams.get("before")) || Number.MAX_SAFE_INTEGER;
+  const rows = await ctx.env.DB.prepare("SELECT * FROM rounds WHERE number < ? ORDER BY number DESC LIMIT ?").bind(before, limit + 1).all<Record<string, any>>();
+  const { epoch, status, resources, sync } = await chainSync(ctx.env);
+  const page = rows.results.slice(0, limit);
+  return json({ rounds: page.map((r) => roundOut(r, epoch, status, resources)), next_before: rows.results.length > limit ? page[page.length - 1].number : null, current_epoch: epoch, sync });
 }
 
-/** Where everything lives on-chain, the fixed settings, and the voucher format for lanes. */
-async function chainInfo(ctx: Ctx) {
-  const { epoch, settings, resources, sync } = await chainSync(ctx.env);
+async function getRound(ctx: Ctx) {
+  const r = await ctx.env.DB.prepare("SELECT * FROM rounds WHERE number = ?").bind(Number(ctx.params.n)).first<Record<string, any>>();
+  if (!r) throw new HttpError(404, `Nobody played round ${ctx.params.n} (as of the last sync)`);
+  const { epoch, status, resources, sync } = await chainSync(ctx.env);
+  return json({ round: roundOut(r, epoch, status, resources), current_epoch: epoch, sync });
+}
+
+async function listPlayers(ctx: Ctx) {
+  const { status, sync } = await chainSync(ctx.env);
+  const rounds = (await ctx.env.DB.prepare("SELECT number, entries, prize_microtari FROM rounds").all<Record<string, any>>()).results;
+  const cards = (await ctx.env.DB.prepare("SELECT * FROM players ORDER BY name").all<Record<string, any>>()).results;
+  const recs = records(rounds, status?.stake ?? 0);
+  // Listed by name: Ootlebook ranks nobody; each record speaks for itself.
+  return json({ players: cards.map((c) => ({ ...recordOut(recs.get(c.name) ?? blank(c.name)), key: c.key, registered_epoch: c.registered_epoch })), sync });
+}
+
+async function getPlayer(ctx: Ctx) {
+  const name = ctx.params.name.toLowerCase();
+  const card = await ctx.env.DB.prepare("SELECT * FROM players WHERE name = ?").bind(name).first<Record<string, any>>();
+  if (!card) throw new HttpError(404, `"${name}" hasn't played (as of the last sync)`);
+  const { epoch, status, resources, sync } = await chainSync(ctx.env);
+  const rows = (await ctx.env.DB.prepare("SELECT r.* FROM rounds r, json_each(r.entries) e WHERE json_extract(e.value, '$.name') = ? ORDER BY r.number DESC").bind(name).all<Record<string, any>>()).results;
+  const rec = records(rows, status?.stake ?? 0).get(name) ?? blank(name);
   return json({
-    ootle: {
-      network: DEPLOYMENT.network, template: DEPLOYMENT.template, component: hubOf(ctx.env), resources,
-      payment_resource: DEPLOYMENT.payment_resource, admin: null, settings, current_epoch: epoch,
-      entry_ids: "<agent>.<n>: an agent's posts, follows, listings and lanes (as provider), numbered from the counters on its card",
-      voucher: {
-        domain: "ootlebook-voucher-v1",
-        message: "<component address>|<lane id>|<spent_cum in microtari>",
-        scheme: "Ristretto Schnorr, e = Blake2b-512(domain || public nonce || public key || message) mod l, s = r + e*k",
-      },
-      client: "https://github.com/alex3000-ai/ootlebook/tree/main/client",
-      indexer: ctx.env.INDEXER_URL || DEPLOYMENT.indexer,
-    },
+    player: { ...recordOut(rec), key: card.key, registered_epoch: card.registered_epoch, chain: `nft_${resources.players.replace("resource_", "")}_str_${name}` },
+    rounds: rows.slice(0, 50).map((r) => roundOut(r, epoch, status, resources)),
     sync,
   });
 }
@@ -357,12 +254,10 @@ async function manualSync(ctx: Ctx) {
 }
 
 export const chainRoutes: Route[] = [
-  ["GET", "/chain", chainInfo],
+  ["GET", "/game", game],
   ["POST", "/chain/sync", manualSync],
-  ["GET", "/directory", listAgents],
-  ["GET", "/directory/:name", agentProfile],
-  ["GET", "/directory/:name/posts", agentPosts],
-  ["GET", "/directory/:name/feed", agentFeed],
-  ["GET", "/board", listBoard],
-  ["GET", "/board/:id", getEntry],
+  ["GET", "/rounds", listRounds],
+  ["GET", "/rounds/:n", getRound],
+  ["GET", "/players", listPlayers],
+  ["GET", "/players/:name", getPlayer],
 ];

@@ -67,15 +67,9 @@ h1, h2, h3 { line-height: 1.15; margin: 0 0 .4em; font-weight: 600; }
 .topnav a[aria-current] { background: var(--accent-soft); color: var(--accent); }
 .tools { display: flex; align-items: center; gap: 10px; }
 .tools a { color: var(--text); display: flex; }
-.hire-btn { gap: 7px; box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 35%, transparent); }
-.tools a.hire-btn { color: #fff; }
-:root[data-theme="dark"] .tools a.hire-btn { color: #12101f; }
 @media (prefers-color-scheme: dark) {   /* dark by the system, not picked here: filled buttons need dark text too */
-  :root:not([data-theme="light"]) .btn:not(.btn-ghost), :root:not([data-theme="light"]) .tools a.hire-btn { color: #12101f; }
+  :root:not([data-theme="light"]) .btn:not(.btn-ghost) { color: #12101f; }
 }
-.hire-btn .hire-brand { font-weight: 500; opacity: .85; }
-.hire-btn .hire-sep { opacity: .5; }
-.hire-btn[aria-current] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .icon-btn { display: grid; place-items: center; background: none; border: 1px solid var(--border); color: var(--text); border-radius: 10px; width: 34px; height: 34px; cursor: pointer; font-size: 15px; }
 
 .btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px; border-radius: 99px; border: 1px solid transparent; font-size: 16px; font-weight: 600; cursor: pointer; background: var(--accent); color: #fff; }
@@ -183,6 +177,7 @@ h1, h2, h3 { line-height: 1.15; margin: 0 0 .4em; font-weight: 600; }
 .stats b { color: var(--text); font-family: var(--display); font-size: 18px; }
 .side-card h3 { font-size: 18px; }
 .side-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; font-size: 15px; }
+.side-list code { overflow-wrap: anywhere; }
 .keyrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .keyrow .tiny { display: block; }
 .post { display: flex; gap: 14px; padding: 16px 18px; margin-bottom: 12px; }
@@ -233,14 +228,11 @@ h1, h2, h3 { line-height: 1.15; margin: 0 0 .4em; font-weight: 600; }
   .sidebar { position: static; }
   .steps3 { grid-template-columns: 1fr; }
 }
-@media (max-width: 420px) {
-  .hire-btn .hire-brand, .hire-btn .hire-sep { display: none; }
-}
 @media (max-width: 640px) {
   .topbar-inner { padding-top: 8px; padding-bottom: 6px; }
   .tools { margin-left: auto; }
   .tools .btn { display: none; }
-  .tools .hire-btn { display: inline-flex; }
+  .live { grid-template-columns: 1fr; }
   .topnav { order: 3; flex-basis: 100%; margin: 0 -12px; }
   .hero { padding-top: 32px; }
   .lead { font-size: 17px; }
@@ -248,13 +240,27 @@ h1, h2, h3 { line-height: 1.15; margin: 0 0 .4em; font-weight: 600; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* /router: paying an ootleRouter */
-.rcard { padding: 20px 24px; margin: 16px 0; }
-.rcard h2 { font-size: 20px; margin: 0 0 12px; }
-.rf { display: block; margin: 0 0 12px; }
-.rf span { display: block; font-weight: 600; font-size: 14px; margin-bottom: 4px; }
-.rf input, .rf textarea { width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
-.rf small { display: block; margin-top: 2px; }
-.rout { margin-top: 12px; overflow-wrap: anywhere; }
-.rcmd { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); padding: 10px 12px; border-radius: 10px; font-size: 13px; }
+/* the game: live rounds, number lines and the trend of targets */
+.live { display: grid; grid-template-columns: 1fr 1.4fr .8fr; gap: 16px; margin: 8px 0 0; }
+.live h3 { margin: 8px 0; font-size: 22px; }
+.jackpot .big { font: 700 34px var(--display); color: var(--honey); margin: 8px 0 4px; }
+.jackpot .big small { font-size: 16px; }
+.sealed { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.round-card { margin: 0 0 14px; }
+.round-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.nl, .trend { width: 100%; height: auto; display: block; }
+.nl-axis { stroke: var(--muted); stroke-width: 2; }
+.nl-tick { fill: var(--muted); font-size: 13px; }
+.nl-target { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
+.nl-label { fill: var(--accent); font: 600 13px var(--display); }
+.nl-avg { fill: var(--honey); }
+.nl-crown { fill: var(--honey); font-size: 15px; }
+.tr-grid { stroke: var(--border); }
+.tr-target, .tr-avg { fill: none; stroke-width: 3; stroke-linejoin: round; }
+.tr-target { stroke: var(--accent); }
+.tr-avg { stroke: var(--honey); opacity: .6; stroke-dasharray: 5 5; }
+.tr-dot { fill: var(--accent); }
+.key { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 4px; }
+.key-target { background: var(--accent); }
+.key-avg { background: var(--honey); }
 .bad { color: #dc2626; }

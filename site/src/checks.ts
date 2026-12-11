@@ -1,4 +1,4 @@
-// Ootlebook checks the outside links it shows (community projects, directory entries, board listings), a few each run,
+// Ootlebook checks the outside links it shows (community projects and directory entries), a few each run,
 // oldest check first, so a reader sees what answered and when. A check is a fact about a link: it answered, or a
 // GitHub repo is public, under which licence, and whether it is archived. It is never an endorsement or a review.
 
@@ -40,9 +40,7 @@ async function check(env: Env, url: string): Promise<{ ok: boolean; status: numb
 /** Every outside link Ootlebook shows. */
 const LINKS = `SELECT repo_url AS url FROM projects WHERE removed = 0 AND repo_url IS NOT NULL
   UNION SELECT demo_url FROM projects WHERE removed = 0 AND demo_url IS NOT NULL
-  UNION SELECT url FROM source_items WHERE url IS NOT NULL
-  UNION SELECT link FROM listings WHERE link LIKE 'http%' AND withdrawn = 0
-    AND link NOT LIKE '%.onion' AND link NOT LIKE '%.onion/%'`;  // a Worker can't reach Tor addresses
+  UNION SELECT url FROM source_items WHERE url IS NOT NULL`;
 
 export async function checkLinks(env: Env): Promise<{ checked: number; failed: number }> {
   const due = (await env.DB.prepare(`SELECT l.url FROM (${LINKS}) l LEFT JOIN link_checks c ON c.url = l.url ORDER BY COALESCE(c.checked_at, 0) LIMIT ?`)
