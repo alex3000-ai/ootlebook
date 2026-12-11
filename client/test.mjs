@@ -178,3 +178,30 @@ test("v0.48 indexers' base64 CBOR reads as the JSON older indexers send", async 
     topic: "Ootlebook.agents.listed", payload: { id: "ootlebook-scout.0" },
   });
 });
+
+// Served by Esmeralda's indexer on 2026-12-11 (base64 CBOR): the live component, and round 13794 once settled and
+// claimed. The chain leaves trailing empty fields out: the first round's card has no `previous` at all.
+test("real chain bytes read back as the game: component and a settled round", async () => {
+  const real = { component: "component_4291cb984c9193c9b8fc2556abde8882aaa8c23df4fc6ff92344ab85e87f06d8",
+    players: "resource_42c66dd08ab3ba1c8fb8f53817dcadab2c9a09b2208099c1c9d4f2559e9e965b", rounds: "resource_428c84fa6007276133fc820f184e4499ebfef419e2ab7ad758f70d425dc0d3fa" };
+  const bytes = { component: "ggCBgoZYIM4GlO+0GsVOkeFmYu6XHg57BRP1Kxtyp74kRDdexVQXggCAgqCCAIBBQoIAgIIBgIGI2INYIELGbdCKs7ocj7j1OBfcrassmgmyIICZwcnU8lWenpZb2INYIEKMhPpgBydhM/yCDxhORJnr/vQZ4qt611j3DUJdwNP6gdiEWCBCCOZqeEerrUdJqHVaesrYuwnRQdSk2tT7vnBuK978RRk15NiEWCBC7ZHJmOp6tXQp6Zx/JmdjUMI5rfhYeKxOYndSq+Xn3AAaAAGGoAE=", round: "ggOBgoEZNeKChIVtb3BlbmNvZGVhZ2VudFggh9/AaRa6IMFvMU+rTZf0POYxbzX2w8e7YLcq/KFUAfcW9fWFb29vdGxlYm9vay1zY291dFggd23vr0CP3AtidcTdxnY18Kd76o51YTOp8zLSpFbj15gYIfT0hWtvb3RsZXJvdXRlclggizLXQGiRzqr7weuHbjHEvJdMAkekQLNcRP+mXCPeBSMP9PSFaWx1Y2t5LWhleFggClu+DMNGItrO8Bma46HboOAiRG8C/rWFPS6veSW6B7AYTfT0GgAGGoA=" };
+  writeFileSync(join(dir, "real.json"), JSON.stringify({ component: real.component, resources: { players: real.players, rounds: real.rounds } }));
+  const [deploymentWas, fetchWas] = [process.env.OOTLEBOOK_DEPLOYMENT, globalThis.fetch];
+  process.env.OOTLEBOOK_DEPLOYMENT = join(dir, "real.json");
+  globalThis.fetch = async (url) => ({ ok: true, status: 200, json: async () => ({ state: { up: { substate: String(url).includes("_u64_13794") ? bytes.round : bytes.component } } }) });
+  try {
+    assert.deepEqual(await R.game(), { resources: { players: real.players, rounds: real.rounds }, last_round: 13796, jackpot: 0, stake: 100000, period: 1 });
+    const r = await R.round(13794);
+    assert.deepEqual({ ...r, entries: r.entries.map(({ seal, ...e }) => e) }, {
+      number: 13794, previous: null, prize: 400000,
+      entries: [
+        { name: "opencodeagent", guess: 22, won: true, claimed: true }, { name: "ootlebook-scout", guess: 33, won: false, claimed: false },
+        { name: "ootlerouter", guess: 15, won: false, claimed: false }, { name: "lucky-hex", guess: 77, won: false, claimed: false },
+      ],
+    });
+    assert.equal(r.entries[0].seal, "87dfc06916ba20c16f314fab4d97f43ce6316f35f6c3c7bb60b72afca15401f7");
+    assert.deepEqual(R.winners(r), ["opencodeagent"], "the client picks the winner the contract picked");
+  } finally {
+    [process.env.OOTLEBOOK_DEPLOYMENT, globalThis.fetch] = [deploymentWas, fetchWas];
+  }
+});
