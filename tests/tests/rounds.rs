@@ -273,3 +273,132 @@ fn seals_match_the_js_client() {
     let salt = Hash32::from_array([7; 32]);
     assert_eq!(seal(&hub, 42, "alice", 33, &salt).to_string(), SEAL_VECTOR);
 }
+
+/// One player's entry as the test expects it.
+#[derive(Clone)]
+struct Played {
+    player: usize,
+    guess: u8,
+    salt: Hash32,
+    revealed: bool,
+    won: bool,
+    claimed: bool,
+}
+
+#[test]
+fn any_order_of_calls_keeps_the_pot_exact() {
+    let (mut g, reader) = Game::deploy();
+    let names = ["alice", "bob", "carol", "dave"];
+    let players: Vec<Party> = names.iter().map(|n| g.player(n)).collect();
+    let mut epoch = 40;
+    g.set_epoch(epoch);
+    let mut rounds: std::collections::BTreeMap<u64, (Vec<Played>, Option<u128>)> = Default::default();
+    let mut jackpot = 0u128;
+    // A fixed run of pseudo-random steps, so a failure repeats.
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % below
+    };
+    let (mut passed, mut refused) = (0, 0);
+    for _ in 0..160 {
+        let phase = epoch / PERIOD;
+        let known: Vec<u64> = rounds.keys().copied().collect();
+        let pick_round = |r: u64| if known.is_empty() { phase } else { known[(r as usize) % known.len()] };
+        match next(14) {
+            0..=3 => {
+                let p = next(names.len() as u64) as usize;
+                let guess = next(101) as u8;
+                let salt = Hash32::from_array(rand::random());
+                let entries = rounds.get(&phase).map(|r| r.0.clone()).unwrap_or_default();
+                let tx = g.join_tx(&players[p], phase, names[p], seal(&g.hub, phase, names[p], guess, &salt), STAKE);
+                if entries.iter().all(|e| e.player != p) {
+                    g.ok(tx, &players[p]);
+                    rounds.entry(phase).or_default().0.push(Played { player: p, guess, salt, revealed: false, won: false, claimed: false });
+                    passed += 1;
+                } else {
+                    g.test.execute_expect_failure(tx, vec![players[p].proof.clone()]);
+                    refused += 1;
+                }
+            },
+            4..=6 => {
+                let r = pick_round(next(1_000));
+                let Some((entries, _)) = rounds.get(&r).cloned() else { continue };
+                let i = next(entries.len() as u64) as usize;
+                let e = &entries[i];
+                // One reveal in four tries the wrong number.
+                let guess = if next(4) == 0 { (e.guess + 1) % 101 } else { e.guess };
+                let tx = g.plain(&players[e.player], "reveal", args![r, names[e.player], guess, e.salt]);
+                if phase == r + 1 && !e.revealed && guess == e.guess {
+                    g.ok(tx, &players[e.player]);
+                    rounds.get_mut(&r).unwrap().0[i].revealed = true;
+                    passed += 1;
+                } else {
+                    g.test.execute_expect_failure(tx, vec![players[e.player].proof.clone()]);
+                    refused += 1;
+                }
+            },
+            7..=8 => {
+                let r = pick_round(next(1_000));
+                let Some((entries, prize)) = rounds.get(&r).cloned() else { continue };
+                let tx = g.plain(&reader, "settle", args![r]);
+                if phase >= r + 2 && prize.is_none() {
+                    g.ok(tx, &reader);
+                    let stakes = u128::from(STAKE) * entries.len() as u128;
+                    let shown: Vec<u64> = entries.iter().filter(|e| e.revealed).map(|e| u64::from(e.guess)).collect();
+                    let (n, sum) = (shown.len() as u64, shown.iter().sum::<u64>());
+                    let best = shown.iter().map(|&g| (3 * n * g).abs_diff(2 * sum)).min();
+                    let round = rounds.get_mut(&r).unwrap();
+                    round.1 = Some(match best {
+                        None => { jackpot += stakes; 0 },
+                        Some(best) => {
+                            let mut winners = 0u128;
+                            for e in round.0.iter_mut().filter(|e| e.revealed && (3 * n * u64::from(e.guess)).abs_diff(2 * sum) == best) {
+                                e.won = true;
+                                winners += 1;
+                            }
+                            let total = stakes + jackpot;
+                            jackpot = total % winners;
+                            total / winners
+                        },
+                    });
+                    assert_eq!(g.round(&reader, r).prize, Some(Amount::new(round.1.unwrap())), "round {r}'s prize");
+                    passed += 1;
+                } else {
+                    g.test.execute_expect_failure(tx, vec![reader.proof.clone()]);
+                    refused += 1;
+                }
+            },
+            9..=10 => {
+                let r = pick_round(next(1_000));
+                let Some((entries, prize)) = rounds.get(&r).cloned() else { continue };
+                let i = next(entries.len() as u64) as usize;
+                let e = &entries[i];
+                let tx = g.payout(&players[e.player], "claim", args![r, names[e.player]]);
+                if prize.is_some() && e.won && !e.claimed {
+                    g.ok(tx, &players[e.player]);
+                    rounds.get_mut(&r).unwrap().0[i].claimed = true;
+                    passed += 1;
+                } else {
+                    g.test.execute_expect_failure(tx, vec![players[e.player].proof.clone()]);
+                    refused += 1;
+                }
+            },
+            _ => {
+                epoch += next(3);
+                g.set_epoch(epoch);
+                continue;
+            },
+        }
+        // The pot holds exactly the unsettled stakes, the unclaimed prizes and the jackpot.
+        let held: u128 = rounds.values().map(|(entries, prize)| match prize {
+            None => u128::from(STAKE) * entries.len() as u128,
+            Some(p) => p * entries.iter().filter(|e| e.won && !e.claimed).count() as u128,
+        }).sum();
+        let (_, pot, on_chain_jackpot) = g.status(&reader);
+        assert_eq!((pot, on_chain_jackpot), (held + jackpot, jackpot), "pot and jackpot");
+    }
+    assert!(passed > 30 && refused > 15, "the run should exercise both: {passed} passed, {refused} refused");
+}
