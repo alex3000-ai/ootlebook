@@ -8,9 +8,12 @@
 //!   a round creates it, and each round names the one before, so readers walk back from `last_round`.
 //! - **Sealed guesses.** A seal is the Blake2b-256 of `seal_preimage`. The name inside stops a player copying
 //!   another's seal; the secret salt stops anyone working the guess out from the seal.
-//! - **The jackpot.** A stake whose guess isn't revealed stays in its round's pot. A pot nobody revealed into, and
-//!   whatever doesn't split evenly between winners, goes to the jackpot, which the next round settled with a
-//!   winner adds to its pot. `pot == unsettled stakes + unclaimed prizes + jackpot`.
+//! - **A guess kept sealed loses its stake for good.** It is `forfeited`: it stays in the pot and is never paid out.
+//!   Were it paid to the round's winners, one player could seal many guesses under many free names, wait for the
+//!   others to reveal, open only the one that wins, and get the rest of its stakes back. Now each guess kept back
+//!   costs a stake, so the trick only pays in rounds with many more other players than guesses it keeps back.
+//! - **The jackpot.** Whatever doesn't split evenly between winners goes to the jackpot, which the next round
+//!   settled with a winner adds to its pot. `pot == unsettled stakes + unclaimed prizes + jackpot + forfeited`.
 //! - **Players** are cards whose id is the name, bound for good to the key that registered it; only that key plays
 //!   as the name. Registering is free.
 
@@ -103,6 +106,8 @@ mod ootlebook {
         jackpot: Amount,
         stake: Amount,
         period: u64,
+        /// Stakes of guesses never revealed, held for good.
+        forfeited: Amount,
     }
 
     impl Ootlebook {
@@ -135,6 +140,7 @@ mod ootlebook {
                 jackpot: Amount::zero(),
                 stake,
                 period,
+                forfeited: Amount::zero(),
             })
             .with_address_allocation(alloc)
             .with_access_rules(AccessRules::new().default(rule!(allow_all)))
@@ -202,21 +208,19 @@ mod ootlebook {
             assert!(self.phase() >= round.saturating_add(2), "round {round} is still running");
             let mut data = self.load(round);
             assert!(data.prize.is_none(), "already settled");
-            let stakes = self.stake.to_u128() * data.entries.len() as u128;
             let guesses: Vec<u8> = data.entries.iter().filter_map(|e| e.guess).collect();
             let (n, sum) = (guesses.len() as u64, guesses.iter().map(|&g| u64::from(g)).sum::<u64>());
+            let stake = self.stake.to_u128();
+            self.forfeited = Amount::new(self.forfeited.to_u128() + stake * (data.entries.len() as u128 - u128::from(n)));
             let prize = match guesses.iter().map(|&g| distance(g, n, sum)).min() {
-                None => {
-                    self.jackpot = Amount::new(self.jackpot.to_u128() + stakes);
-                    0
-                },
+                None => 0,
                 Some(best) => {
                     let mut winners = 0u128;
                     for e in data.entries.iter_mut().filter(|e| e.guess.is_some_and(|g| distance(g, n, sum) == best)) {
                         e.won = true;
                         winners += 1;
                     }
-                    let total = stakes + self.jackpot.to_u128();
+                    let total = stake * u128::from(n) + self.jackpot.to_u128();
                     self.jackpot = Amount::new(total % winners);
                     total / winners
                 },
@@ -247,9 +251,9 @@ mod ootlebook {
             (self.players, self.rounds, self.stake, self.period)
         }
 
-        /// (last round played, pot balance, jackpot).
-        pub fn status(&self) -> (Option<u64>, Amount, Amount) {
-            (self.last_round, self.pot.balance(), self.jackpot)
+        /// (last round played, pot balance, jackpot, forfeited).
+        pub fn status(&self) -> (Option<u64>, Amount, Amount, Amount) {
+            (self.last_round, self.pot.balance(), self.jackpot, self.forfeited)
         }
 
         pub fn get_round(&self, round: u64) -> (RoundInfo, Round) {

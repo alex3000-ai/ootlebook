@@ -62,10 +62,10 @@ test("each call declares the round it writes and the player card it reads", asyn
   const fetchReal = globalThis.fetch;
   // Just enough of the component's substate for the client to learn its resources.
   const tagged = (r) => ({ "@cbor": "tag", value: { "@cbor": "bytes", hex: r.slice(9) } });
-  const state = [tagged(RES.players), tagged(RES.rounds), [], 7, null, 0, 100000, 1];
+  const state = [tagged(RES.players), tagged(RES.rounds), [], 7, null, 0, 100000, 1, 300000];
   globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ state: { up: { substate: { Component: { body: { state } } } } } }) });
   try {
-    assert.deepEqual(await R.game(), { resources: RES, last_round: 7, jackpot: 0, stake: 100000, period: 1 });
+    assert.deepEqual(await R.game(), { resources: RES, last_round: 7, jackpot: 0, stake: 100000, period: 1, forfeited: 300000 });
   } finally {
     globalThis.fetch = fetchReal;
   }
@@ -190,7 +190,7 @@ test("real chain bytes read back as the game: component and a settled round", as
   process.env.OOTLEBOOK_DEPLOYMENT = join(dir, "real.json");
   globalThis.fetch = async (url) => ({ ok: true, status: 200, json: async () => ({ state: { up: { substate: String(url).includes("_u64_13794") ? bytes.round : bytes.component } } }) });
   try {
-    assert.deepEqual(await R.game(), { resources: { players: real.players, rounds: real.rounds }, last_round: 13796, jackpot: 0, stake: 100000, period: 1 });
+    assert.deepEqual(await R.game(), { resources: { players: real.players, rounds: real.rounds }, last_round: 13796, jackpot: 0, stake: 100000, period: 1, forfeited: 0 });
     const r = await R.round(13794);
     assert.deepEqual({ ...r, entries: r.entries.map(({ seal, ...e }) => e) }, {
       number: 13794, previous: null, prize: 400000,

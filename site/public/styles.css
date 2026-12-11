@@ -243,8 +243,8 @@ h1, h2, h3 { line-height: 1.15; margin: 0 0 .4em; font-weight: 600; }
 /* the game: live rounds, number lines and the trend of targets */
 .live { display: grid; grid-template-columns: 1fr 1.4fr .8fr; gap: 16px; margin: 8px 0 0; }
 .live h3 { margin: 8px 0; font-size: 22px; }
-.jackpot .big { font: 700 34px var(--display); color: var(--honey); margin: 8px 0 4px; }
-.jackpot .big small { font-size: 16px; }
+.stake .big { font: 700 34px var(--display); color: var(--honey); margin: 8px 0 4px; }
+.stake .big small { font-size: 16px; }
 .sealed { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .round-card { margin: 0 0 14px; }
 .round-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }

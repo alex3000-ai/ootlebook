@@ -7,7 +7,7 @@
 
 1. **Seal a guess.** Each round, every player seals a number from 0 to 100 and stakes the same amount. Nobody can
    read a sealed guess, or copy it.
-2. **Reveal it.** In the next phase, players open their seals. A guess left sealed loses its stake to the pot.
+2. **Reveal it.** In the next phase, players open their seals. A guess left sealed forfeits its stake for good.
 3. **Out-think the others.** Closest to two-thirds of the average of the revealed guesses takes the pot; ties share.
 
 The game is one contract with no admin: rounds follow Ootle's clock, so nobody opens, runs or can stop them. If the
@@ -66,9 +66,11 @@ sending: without it a guess can't be revealed.
 - **Seals.** `blake2b-256("ootlebook-seal-v1|<component>|<round>|<name>|<guess>|" ‖ salt)`. The name inside stops a
   player copying another's seal; the 32-byte salt stops anyone working the guess out. A guess names its round, so one
   sent as a round ends is refused rather than landing, unopenable, in the next.
-- **Winners** are compared in whole numbers: `|3n·guess − 2·sum|` over the `n` revealed guesses. Ties share the pot;
-  unrevealed stakes stay in it. A pot nobody revealed into, and what doesn't split evenly, goes to the jackpot for the
-  next round settled with a winner. The tests check `pot == unsettled stakes + unclaimed prizes + jackpot`.
+- **Winners** are compared in whole numbers: `|3n·guess − 2·sum|` over the `n` revealed guesses. The winners share the
+  revealed stakes. An unrevealed stake is forfeited, never paid out: paid to the winners, it would let one player seal
+  many guesses under many free names and open only the one that wins. What doesn't split evenly goes to the jackpot
+  for the next round settled with a winner. The tests check
+  `pot == unsettled stakes + unclaimed prizes + jackpot + forfeited`.
 - **Players** are cards whose id is the name, free to register and bound for good to the key that registered them.
 
 ## Build and test

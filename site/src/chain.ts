@@ -55,7 +55,8 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
     }
     const comp = (await ix.get(`/substates/${hub}`))?.state?.up?.substate?.Component;
     const s = comp?.body?.state;
-    if (!comp || !Array.isArray(s) || s.length !== 8 || (!env.OOTLEBOOK_COMPONENT && `template_${comp.header?.template_address}` !== DEPLOYMENT.template)) {
+    // Nine fields since forfeits; the first Esmeralda deployment has eight.
+    if (!comp || !Array.isArray(s) || ![8, 9].includes(s.length) || (!env.OOTLEBOOK_COMPONENT && `template_${comp.header?.template_address}` !== DEPLOYMENT.template)) {
       throw new Error("not the Ootlebook component");
     }
     const res = { players: hex(s[0]), rounds: hex(s[1]) };
@@ -105,7 +106,7 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
 
     stmts.push(
       setState(env, "chain_epoch", String(epoch)),
-      setState(env, "chain_status", JSON.stringify({ stake: num(s[6]), period: num(s[7]), jackpot: num(s[5]), last_round: lastRound })),
+      setState(env, "chain_status", JSON.stringify({ stake: num(s[6]), period: num(s[7]), jackpot: num(s[5]), forfeited: opt(s[8]) ?? 0, last_round: lastRound })),
       setState(env, "chain_resources", JSON.stringify({ players: `resource_${res.players}`, rounds: `resource_${res.rounds}` })),
       setState(env, "chain_last_ok_at", String(t)),
       setState(env, "chain_last_error", ""),
@@ -120,7 +121,7 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
   }
 }
 
-interface Status { stake: number; period: number; jackpot: number; last_round: number | null }
+interface Status { stake: number; period: number; jackpot: number; forfeited: number; last_round: number | null }
 type Resources = Record<keyof typeof DEPLOYMENT.resources, string>;
 
 /** What the mirror last saw: the epoch, the game's settings and status, its resources, and how fresh the copy is. */
@@ -200,11 +201,13 @@ async function game(ctx: Ctx) {
     },
     rules: {
       stake_microtari: status?.stake ?? null, stake_tari: status ? tari(status.stake) : null, period_epochs: status?.period ?? null,
-      guess: "a whole number from 0 to 100", wins: "closest to two-thirds of the average of the revealed guesses; ties share the pot",
+      guess: "a whole number from 0 to 100", wins: "closest to two-thirds of the average of the revealed guesses takes the revealed stakes; ties share them",
+      unrevealed: "a guess not revealed in time forfeits its stake for good",
       seal: "blake2b-256(\"ootlebook-seal-v1|<component>|<round>|<name>|<guess>|\" followed by a secret 32-byte salt)",
     },
     current_epoch: epoch, phase: status ? phaseAt(epoch, status.period) : null,
-    jackpot_microtari: status?.jackpot ?? null, jackpot_tari: status ? tari(status.jackpot) : null, last_round: status?.last_round ?? null,
+    jackpot_microtari: status?.jackpot ?? null, jackpot_tari: status ? tari(status.jackpot) : null,
+    forfeited_microtari: status?.forfeited ?? null, forfeited_tari: status ? tari(status.forfeited ?? 0) : null, last_round: status?.last_round ?? null,
     rounds: counts?.rounds ?? 0, players: counts?.players ?? 0, sync,
   });
 }

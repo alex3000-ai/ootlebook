@@ -50,15 +50,16 @@ export function phaseAt(epoch, period) {
 
 let resources = null;
 /** The game's settings and status, after checking its resources are the ones the deployment names (or a
- *  look-alike could pass off its own rounds). State: [players, rounds, pages, last round, pot, jackpot, stake, period]. */
+ *  look-alike could pass off its own rounds). State: [players, rounds, pages, last round, pot, jackpot, stake, period,
+ *  forfeited]; the first Esmeralda deployment predates forfeits and has no ninth field. */
 export async function game() {
   const { hub, resources: named } = deployment();
   const s = (await indexer(`/substates/${hub}`))?.state?.up?.substate?.Component?.body?.state;
-  if (!Array.isArray(s) || s.length !== 8) throw new Error(`${hub} is not an Ootlebook rounds component`);
+  if (!Array.isArray(s) || ![8, 9].includes(s.length)) throw new Error(`${hub} is not an Ootlebook rounds component`);
   const own = { players: `resource_${hexOf(s[0])}`, rounds: `resource_${hexOf(s[1])}` };
   for (const k of Object.keys(own)) if (named?.[k] && named[k] !== own[k]) throw new Error(`the ${k} resource isn't the one ${hub} created`);
   resources = own;
-  return { resources: own, last_round: orNull(s[3], num), jackpot: num(s[5]), stake: num(s[6]), period: num(s[7]) };
+  return { resources: own, last_round: orNull(s[3], num), jackpot: num(s[5]), stake: num(s[6]), period: num(s[7]), forfeited: num(s[8] ?? 0) };
 }
 
 const nft = async (kind, id) => {

@@ -37,7 +37,7 @@ const bytes = (hex) => ({ "@cbor": "bytes", hex });
 const tag = (t, hex) => ({ "@cbor": "tag", tag: t, value: bytes(hex) });
 const key = (c) => bytes(c.repeat(32));
 const entry = (name, guess, won = false, claimed = false) => ({ name, guess, won, claimed });
-const chain = { epoch: 150, jackpot: 0, rounds: {}, players: { alice: "a1", bob: "b1", carol: "c3" }, forumOk: true };
+const chain = { epoch: 150, jackpot: 0, forfeited: 200000, rounds: {}, players: { alice: "a1", bob: "b1", carol: "c3" }, forumOk: true };
 for (let n = 100; n <= 147; n++) chain.rounds[n] = { entries: [entry("alice", 0, true, true)], prize: 100000 };
 chain.rounds[148] = { entries: [entry("alice", 30), entry("bob", 60), entry("carol", null)] };
 chain.rounds[149] = { entries: [entry("alice", 10), entry("bob", null)] };
@@ -64,7 +64,7 @@ const server = createServer((req, res) => {
   if (p === `/substates/${HUB}`) {
     return send(200, { state: { up: { substate: { Component: { header: { template_address: "00".repeat(32) }, body: { state: [
       tag(131, RES.players.repeat(32)), tag(131, RES.rounds.repeat(32)), [tag(132, "dd".repeat(32))], Math.max(...Object.keys(chain.rounds).map(Number)),
-      tag(132, "de".repeat(32)), chain.jackpot, 100000, 1,
+      tag(132, "de".repeat(32)), chain.jackpot, 100000, 1, chain.forfeited,
     ] } } } } } });
   }
   if (p === "/epoch-manager/stats") return send(200, { current_epoch: chain.epoch });
@@ -98,8 +98,8 @@ try {
 
   // --- the API ---
   const g = (await call("GET", "/api/v1/game")).data;
-  check(g.phase?.guessing === 150 && g.phase.revealing === 149 && g.phase.ends_epoch === 151 && g.rules.stake_tari === "0.1" && g.last_round === 150 && g.rounds === 51 && g.players === 3 && g.ootle.admin === null,
-    "the game: phase, rules, counts and no admin", g);
+  check(g.phase?.guessing === 150 && g.phase.revealing === 149 && g.phase.ends_epoch === 151 && g.rules.stake_tari === "0.1" && g.last_round === 150 && g.rounds === 51 && g.players === 3 && g.ootle.admin === null && g.forfeited_tari === "0.2",
+    "the game: phase, rules, counts, forfeits and no admin", g);
   const top = (await call("GET", "/api/v1/rounds?limit=3")).data;
   check(top.rounds.map((r) => `${r.number}:${r.phase}`).join() === "150:guessing,149:revealing,148:finished" && top.next_before === 148, "rounds newest first, each with its phase", top.rounds);
   const [r150, r149, r148] = top.rounds;

@@ -59,7 +59,7 @@ async function main(argv) {
       const epoch = await R.currentEpoch();
       const { guessing, revealing, ends } = R.phaseAt(epoch, g.period);
       console.log(`Ootlebook on ${R.deployment().network ?? "esmeralda"}: ${hub}`);
-      console.log(`stake ${coins(g.stake)} a guess; each phase lasts ${g.period} epoch${g.period > 1 ? "s" : ""}; jackpot ${coins(g.jackpot)}`);
+      console.log(`stake ${coins(g.stake)} a guess; each phase lasts ${g.period} epoch${g.period > 1 ? "s" : ""}; jackpot ${coins(g.jackpot)}; forfeited ${coins(g.forfeited)}`);
       console.log(`epoch ${epoch}: round ${guessing} takes guesses and round ${revealing} takes reveals until epoch ${ends}`);
       console.log(`last round played: ${g.last_round ?? "none yet"}`);
       break;
@@ -180,7 +180,7 @@ function strategy(spec) {
 
 /** A round as text: its phase, each player and, once revealed, the target. `now` is phaseAt the current epoch. */
 function showRound(r, now) {
-  const phase = r.prize !== null ? `settled: ${r.entries.some((e) => e.won) ? `each winner takes ${coins(r.prize)}` : "nobody revealed, the pot went to the jackpot"}`
+  const phase = r.prize !== null ? `settled: ${r.entries.some((e) => e.won) ? `each winner takes ${coins(r.prize)}` : "nobody revealed, so nobody won"}`
     : r.number === now.guessing ? `taking guesses until epoch ${now.ends}`
     : r.number === now.revealing ? `taking reveals until epoch ${now.ends}`
     : "finished: anyone may settle it";
