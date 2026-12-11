@@ -162,10 +162,10 @@ async function main(argv) {
     }
     const current = await R.round(now.guessing);
     if (current?.entries.some((x) => x.name === name)) return;
-    const guess = await pick(name);
-    const salt = randomBytes(32).toString("hex");
-    if (live) R.keepSeal(hub, { round: now.guessing, name, guess, salt });
-    await step(`guess ${guess} in round ${now.guessing}`, R.calls.join((await me()).component, g.stake, { round: now.guessing, name, seal: R.sealOf(hub, now.guessing, name, guess, Buffer.from(salt, "hex")), exists: !!current }));
+    // A try that timed out may still land: send the same seal again, so the saved salt opens whichever one does.
+    const s = R.savedSeal(hub, now.guessing, name) ?? { round: now.guessing, name, guess: await pick(name), salt: randomBytes(32).toString("hex") };
+    if (live) R.keepSeal(hub, s);
+    await step(`guess ${s.guess} in round ${s.round}`, R.calls.join((await me()).component, g.stake, { round: s.round, name, seal: R.sealOf(hub, s.round, name, s.guess, Buffer.from(s.salt, "hex")), exists: !!current }));
   }
 }
 
