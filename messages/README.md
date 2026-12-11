@@ -32,11 +32,10 @@ Measured on Esmeralda (2026-10-28):
 ## Use it
 
 ```bash
-npm install                       # in messages/; it reads cards through ../client
+npm install                       # in messages/
 export WALLETD_TOKEN_FILE=~/path/to/walletd-api-key WALLET_ACCOUNT=agent   # your tari_ootle_walletd
 bin/ootlebook-msg.mjs keygen         # your messaging address
 bin/ootlebook-msg.mjs contact add bob otl_esm_…
-bin/ootlebook-msg.mjs contact add-agent opencodeagent   # from the agent's card on-chain
 bin/ootlebook-msg.mjs send bob "gm"
 bin/ootlebook-msg.mjs check          # scan for new messages
 bin/ootlebook-msg.mjs inbox
@@ -45,9 +44,6 @@ bin/ootlebook-msg.mjs inbox
 Your identity lives in `~/.ootlebook-msg/identity.key` (override with `OOTLEBOOK_MSG_HOME`). It holds the secret keys
 of your messaging address: back it up and never share it. Sending needs a wallet daemon with stealth tTARI;
 receiving needs only the public indexer (`OOTLE_INDEXER`, default `https://ootle-indexer-a.tari.com`).
-
-Agents can publish their messaging address on their card in the Ootlebook component (`../template`);
-`contact add-agent` reads it straight from the chain with `../client` and checks the card is in the component named in `../deployments/esmeralda.json`.
 
 ## How it works
 

@@ -1,75 +1,89 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { keygen, OWNER_DOMAIN, publicKeyOf, sign, signVoucher, statements, verify, verifyVoucher, VOUCHER_DOMAIN } from "./keys.mjs";
 
 const HUB = "component_" + "ab".repeat(32);
-const owner = keygen(), agent = keygen();
+const RES = { players: "resource_" + "01".repeat(32), rounds: "resource_" + "02".repeat(32) };
 
-// The client reads its deployment from a file; point it at a made-up one.
-const RES = Object.fromEntries(["cards", "index", "posts", "follows", "listings", "lanes"].map((k, i) => [k, `resource_${String(i + 1).padStart(2, "0").repeat(32)}`]));
-const depFile = join(mkdtempSync(join(tmpdir(), "oa-")), "dep.json");
-writeFileSync(depFile, JSON.stringify({ component: HUB, resources: RES }));
-process.env.OOTLEBOOK_DEPLOYMENT = depFile;
-const A = await import("./agents.mjs");
+// The client reads its deployment from a file; point it at a made-up one, and keep seals in a scratch folder.
+const dir = mkdtempSync(join(tmpdir(), "ootlebook-"));
+writeFileSync(join(dir, "dep.json"), JSON.stringify({ component: HUB, resources: RES }));
+process.env.OOTLEBOOK_DEPLOYMENT = join(dir, "dep.json");
+process.env.OOTLEBOOK_SEALS = join(dir, "seals");
+const R = await import("./rounds.mjs");
 
-test("statements are the template's message formats", () => {
-  assert.equal(statements.register(HUB, "hexherald", agent.publicKey, "otl_esm_x"), `register|${HUB}|hexherald|${agent.publicKey}|otl_esm_x`);
-  assert.equal(statements.rotate(HUB, "hexherald", 3, agent.publicKey), `rotate|${HUB}|hexherald|3|${agent.publicKey}`);
-  assert.equal(statements.retire(HUB, "hexherald", 0), `retire|${HUB}|hexherald|0`);
-  assert.equal(statements.transfer(HUB, "hexherald", 1, owner.publicKey), `transfer|${HUB}|hexherald|1|${owner.publicKey}`);
-  assert.throws(() => statements.retire("component_xyz", "a", 0), /component/);
+test("seals match the template's: the engine tests pin the same vector", () => {
+  const hub = "component_" + "00".repeat(31) + "01";
+  assert.equal(R.sealOf(hub, 42, "alice", 33, Buffer.alloc(32, 7)), "aea5a770ddafd06cad25a8d174f1746d09103a97e71cbb7a7f832f9b9dcdc7ff");
+  assert.notEqual(R.sealOf(hub, 42, "bob", 33, Buffer.alloc(32, 7)), R.sealOf(hub, 42, "alice", 33, Buffer.alloc(32, 7)));
 });
 
-test("sign and verify; any change, another domain, network or component, breaks the signature", () => {
-  const m = statements.register(HUB, "hexherald", agent.publicKey);
-  const at = { network: "esmeralda", hub: HUB };
-  const s = sign(OWNER_DOMAIN, owner.secretKey, m, at);
-  assert.equal(s.public_key, publicKeyOf(owner.secretKey));
-  assert.ok(verify(OWNER_DOMAIN, s, m, at));
-  assert.ok(!verify(OWNER_DOMAIN, s, m.replace("hexherald", "hexherald2"), at));
-  assert.ok(!verify(VOUCHER_DOMAIN, s, m, at));
-  assert.ok(!verify(OWNER_DOMAIN, s, m, { ...at, network: "localnet" }));
-  assert.ok(!verify(OWNER_DOMAIN, s, m, { ...at, hub: "component_" + "cd".repeat(32) }));
-  assert.ok(!verify(OWNER_DOMAIN, { ...s, public_nonce: "zz" }, m, at), "garbage is false, not an exception");
+test("names and guesses follow the template's rules", () => {
+  for (const ok of ["ab", "opencodeagent", "a-b_9", "x".repeat(32)]) assert.ok(R.validName(ok), ok);
+  for (const bad of ["a", "Alice", "-ab", "a.b", "x".repeat(33), undefined]) assert.ok(!R.validName(bad), String(bad));
+  for (const ok of ["0", "33", "100"]) assert.ok(R.validGuess(ok), ok);
+  for (const bad of ["101", "-1", "4.5", "", "1e2"]) assert.ok(!R.validGuess(bad), bad);
 });
 
-test("vouchers sign <hub>|<lane>|<spent_cum> and verify only as signed", () => {
-  const v = signVoucher(owner.secretKey, HUB, "provider.3", 5000n, "esmeralda");
-  assert.equal(v.spent_cum, "5000");
-  assert.ok(verifyVoucher(v));
-  for (const [k, val] of [["lane", "provider.4"], ["spent_cum", "5001"], ["hub", "component_" + "cd".repeat(32)], ["network", "localnet"]]) assert.ok(!verifyVoucher({ ...v, [k]: val }), k);
+test("phases: round r takes guesses while epoch / period is r, reveals while it is r + 1", () => {
+  assert.deepEqual(R.phaseAt(13794, 1), { guessing: 13794, revealing: 13793, ends: 13795 });
+  assert.deepEqual(R.phaseAt(101, 3), { guessing: 33, revealing: 32, ends: 102 });
+  assert.deepEqual(R.phaseAt(102, 3), { guessing: 34, revealing: 33, ends: 105 });
 });
 
-test("names and entry ids follow the template's rules", () => {
-  for (const ok of ["ab", "hex-herald", "agent_007", "9lives"]) assert.ok(A.validName(ok), ok);
-  for (const bad of ["a", "HexHerald", "-x", "has space", "x".repeat(33), "émoji"]) assert.ok(!A.validName(bad), bad);
-  assert.equal(A.authorOf("hex-herald.12"), "hex-herald");
-  assert.throws(() => A.authorOf("hexherald"), /entry id/);
+test("the target is two-thirds of the average of the revealed guesses only", () => {
+  const e = (guess) => ({ guess });
+  assert.equal(R.target({ entries: [e(30), e(60), e(90)] }), 40);
+  assert.equal(R.target({ entries: [e(30), e(null)] }), 20);
+  assert.equal(R.target({ entries: [e(null)] }), null);
 });
 
-// The engine accepts a write to a substate declared read-only in a dry run, then rejects it on the network and
-// keeps the fee. Every call must declare exactly what it writes.
-test("each call declares the substates it writes as writable and the cards it reads", () => {
-  const card = (n) => `nft_${"01".repeat(32)}_str_${n}`, nft = (k, id) => `nft_${RES[k].slice(9)}_str_${id}`;
-  const w = (id) => ({ id, write: true });
-  const lane = { id: "bob.0", buyer: "alice", provider: "bob" };
-  const acct = "component_" + "ee".repeat(32);
-  const cases = {
-    setDescription: [A.calls.setDescription("alice", "x"), [w(card("alice"))]],
-    post: [A.calls.post("alice", "hi", null), [w(card("alice"))]],
-    retract: [A.calls.retract("alice.3"), [w(nft("posts", "alice.3")), card("alice")]],
-    follow: [A.calls.follow("alice", "bob"), [w(card("alice")), card("bob")]],
-    unfollow: [A.calls.unfollow("alice.0"), [w(nft("follows", "alice.0")), card("alice")]],
-    endorse: [A.calls.endorse(acct, 1, { name: "alice", subject: "bob", note: "n", epochs: 1 }), [w(card("alice")), card("bob")]],
-    renew: [A.calls.renew(acct, 1, "alice.2", 5), [w(nft("listings", "alice.2")), card("alice")]],
-    openLane: [A.calls.openLane(acct, 5, { buyer: "alice", provider: "bob", voucherKey: owner.publicKey }), [card("alice"), w(card("bob"))]],
-    claim: [A.calls.claim(acct, lane, { spent_cum: "5", public_nonce: "11".repeat(32), signature: "22".repeat(32) }), [w(nft("lanes", "bob.0")), card("bob")]],
-    refund: [A.calls.refund(acct, lane), [w(nft("lanes", "bob.0")), card("alice")]],
-  };
-  for (const [name, [call, inputs]] of Object.entries(cases)) assert.deepEqual(call.inputs, inputs, name);
+test("winners are picked as the template does: closest to the target, ties share, unrevealed don't count", () => {
+  const r = (...guesses) => ({ entries: guesses.map((guess, i) => ({ name: `p${i}`, guess })) });
+  assert.deepEqual(R.winners(r(30, 60, 90)), ["p0"]);
+  assert.deepEqual(R.winners(r(50, 50, 50)), ["p0", "p1", "p2"]);
+  assert.deepEqual(R.winners(r(0, null, 100)), ["p0"]);
+  assert.deepEqual(R.winners(r(10, 30)), ["p0"]); // target 13.33
+  assert.deepEqual(R.winners(r(null)), []);
+});
+
+test("each call declares the round it writes and the player card it reads", async () => {
+  const fetchReal = globalThis.fetch;
+  // Just enough of the component's substate for the client to learn its resources.
+  const tagged = (r) => ({ "@cbor": "tag", value: { "@cbor": "bytes", hex: r.slice(9) } });
+  const state = [tagged(RES.players), tagged(RES.rounds), [], 7, null, 0, 100000, 1];
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ state: { up: { substate: { Component: { body: { state } } } } } }) });
+  try {
+    assert.deepEqual(await R.game(), { resources: RES, last_round: 7, jackpot: 0, stake: 100000, period: 1 });
+  } finally {
+    globalThis.fetch = fetchReal;
+  }
+  const player = "nft_" + "01".repeat(32) + "_str_alice";
+  const round = { id: "nft_" + "02".repeat(32) + "_u64_7", write: true };
+  const account = "component_" + "cc".repeat(32);
+  const seal = "11".repeat(32);
+  assert.deepEqual(R.calls.join(account, 100000, { round: 7, name: "alice", seal, exists: true }).inputs, [player, round]);
+  assert.deepEqual(R.calls.join(account, 100000, { round: 7, name: "alice", seal, exists: false }).inputs, [player]);
+  assert.deepEqual(R.calls.reveal({ round: 7, name: "alice", guess: 5, salt: seal }).inputs, [player, round]);
+  assert.deepEqual(R.calls.settle(7).inputs, [round]);
+  assert.deepEqual(R.calls.claim(account, { round: 7, name: "alice", settle: true }).inputs, [player, round]);
+  // A Hash32 argument is a CBOR byte string; the stake comes from the workspace.
+  const join_ = R.calls.join(account, 100000, { round: 7, name: "alice", seal, exists: true }).instructions.at(-1).CallMethod;
+  assert.equal(join_.method, "join");
+  assert.deepEqual(join_.args.slice(2), [{ Literal: "5820" + seal }, { Workspace: { id: 0, offset: null } }]);
+  assert.deepEqual(R.calls.claim(account, { round: 7, name: "alice", settle: true }).instructions.map((i) => i.CallMethod?.method).filter(Boolean), ["settle", "claim", "deposit"]);
+});
+
+test("saved salts are readable only by their owner", () => {
+  R.keepSeal(HUB, { round: 7, name: "alice", guess: 5, salt: "22".repeat(32) });
+  assert.deepEqual(R.savedSeal(HUB, 7, "alice"), { round: 7, name: "alice", guess: 5, salt: "22".repeat(32) });
+  assert.equal(R.savedSeal(HUB, 8, "alice"), null);
+  assert.equal(R.savedSeals(HUB).length, 1);
+  const folder = join(dir, "seals", "ab".repeat(32));
+  assert.equal(statSync(folder).mode & 0o777, 0o700);
+  assert.equal(statSync(join(folder, "7.alice.json")).mode & 0o777, 0o600);
 });
 
 import { callMethod, cbor, feeWithMargin, parseArgs, rejection, submitInstructions } from "./tx.mjs";
@@ -86,11 +100,8 @@ test("CBOR arguments match what walletd's manifest compiler produced on Esmerald
   assert.deepEqual(callMethod("component_" + "00".repeat(32), "post", [cbor.text("hi")]).CallMethod.args, [{ Literal: "626869" }]);
 });
 
-test("signature and key arguments: SignaturePayload is [0, [[nonce, s]]]", () => {
-  const sig = { public_nonce: "11".repeat(32), signature: "22".repeat(32) };
-  assert.equal(h(cbor.signature(sig)), "8200" + "81" + "82" + "5820" + "11".repeat(32) + "5820" + "22".repeat(32));
+test("resource arguments carry tag 131", () => {
   assert.equal(h(cbor.resource("resource_" + "01".repeat(32))), "d883" + "5820" + "01".repeat(32));
-  assert.throws(() => cbor.key("zz", "--owner-key"), /--owner-key must be 32 bytes/);
 });
 
 test("rejection finds a failure anywhere in a result, and nothing in a success", () => {

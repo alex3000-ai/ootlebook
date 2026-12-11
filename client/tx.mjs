@@ -1,5 +1,5 @@
 // Raw Ootle transactions through walletd `transactions.submit`, for calls whose inputs walletd can't detect
-// from a manifest: a call that names a card or entry by its id must declare that substate itself.
+// from a manifest: a call that names a player or round card by its id must declare that substate itself.
 // Arguments are CBOR, built here, so text needs no escaping. Also the walletd connection, template publishing
 // and the small command-line helpers every client here shares.
 
@@ -42,13 +42,6 @@ export const cbor = {
     if (!m) throw new Error(`not a resource address: ${addr}`);
     return cbor.tag(131, cbor.bytes(Buffer.from(m[1], "hex")));
   },
-  /** A 32-byte key given as hex. */
-  key: (h, what = "key") => {
-    if (!/^[0-9a-f]{64}$/i.test(h ?? "")) throw new Error(`${what} must be 32 bytes of hex`);
-    return cbor.bytes([...Buffer.from(h, "hex")]);
-  },
-  /** SignaturePayload::RistrettoSchnorrBlake2b: [variant 0, [[public nonce, s]]]. */
-  signature: ({ public_nonce, signature }) => cbor.array([cbor.uint(0), cbor.array([cbor.array([cbor.key(public_nonce, "public nonce"), cbor.key(signature, "signature")])])]),
 };
 const lit = (bytes) => ({ Literal: hex(bytes) });
 

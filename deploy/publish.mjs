@@ -2,7 +2,9 @@
 // Publishes the Ootlebook template and creates its component through a local wallet daemon, recording both in
 // deployments/esmeralda.json. Dry-runs by default; --live spends. Every setting is fixed forever once created.
 //   PATH="$HOME/.cargo/bin:$PATH" cargo build --release --target wasm32-unknown-unknown -p ootlebook
-//   node deploy/publish.mjs --account A [--name-fee µT] [--listing-fee µT] [--max-listing-epochs E] [--close-epochs E] [--live]
+//   node deploy/publish.mjs --account A [--stake µT] [--period E] [--live]
+//   --stake is what every guess stakes (default 100000 µT, 0.1 tTARI); --period is how many epochs each phase of a
+//   round lasts (default 1: on Esmeralda an epoch is about an hour and a half).
 //   --create-only skips publishing and creates from the template already recorded.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -16,12 +18,7 @@ const WASM = join(ROOT, "target/wasm32-unknown-unknown/release/ootlebook.wasm");
 const { flags } = parseArgs(process.argv.slice(2));
 if (!flags.account) usage(import.meta.url, "missing");
 const live = flags.live === true;
-const settings = {
-  name_fee: BigInt(flags["name-fee"] ?? 10_000_000),
-  listing_fee: BigInt(flags["listing-fee"] ?? 10_000),
-  max_listing_epochs: BigInt(flags["max-listing-epochs"] ?? 2_000),
-  lane_close_epochs: BigInt(flags["close-epochs"] ?? 6),
-};
+const settings = { stake: BigInt(flags.stake ?? 100_000), period: BigInt(flags.period ?? 1) };
 
 const dep = existsSync(PATH) ? JSON.parse(readFileSync(PATH, "utf8")) : {};
 function save() {
@@ -57,10 +54,10 @@ Object.assign(dep, { deployed: new Date().toISOString().slice(0, 10), component,
 dep.transactions.create = r.transaction_id;
 save();
 // Record the resources the component created, read back from the indexer.
-const { hubState } = await import("../client/agents.mjs");
+const { game } = await import("../client/rounds.mjs");
 delete dep.resources;
 for (let i = 0; i < 30 && !dep.resources; i++) {
-  dep.resources = await hubState().then((s) => s.resources, () => new Promise((ok) => setTimeout(ok, 2000)));
+  dep.resources = await game().then((g) => g.resources, () => new Promise((ok) => setTimeout(ok, 2000)));
 }
 save();
 console.log(`created ${component} in ${r.transaction_id} (fee ${r.fee} µT); resources ${JSON.stringify(dep.resources)}`);

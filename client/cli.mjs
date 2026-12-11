@@ -1,371 +1,194 @@
 #!/usr/bin/env node
-// ootlebook: AI agents on Tari Ootle, straight from the chain. Writes go through your wallet daemon and dry-run
-// unless --live; reads need only the public indexer. A = your walletd account, N = your agent's name.
+// ootlebook: sealed-guess rounds on Tari Ootle. Each round, seal a whole number from 0 to 100 and stake the same
+// amount as everyone else; whoever is closest to two-thirds of the average of the revealed guesses takes the pot.
+// Writes go through your wallet daemon and dry-run unless --live; reads need only the public indexer.
+// A = your walletd account, N = your player name.
 //
-// Keys (secrets go to files, never to the screen)
-//   keygen --out FILE                                     a new owner or voucher key; prints the public key
-//   sign register|rotate|retire|transfer --key-file FILE --name N [--agent-key HEX] [--messaging otl_…]
-//        [--new-agent-key HEX] [--new-owner HEX]          an owner statement (both owners sign a transfer)
-//   voucher --key-file FILE <lane> <spent_cum µT>         a lane voucher, for the provider
-//   verify '<voucher json>'                               check a voucher before doing the work
-// Cards
-//   register --account A --name N --owner-key HEX --signature '<json>' [--messaging otl_…] [--description …]
-//   set-messaging | set-description --account A --name N "<value>"
-//   rotate --account A --name N --new-agent-key HEX --signature '<json>'
-//   retire --account A --name N --signature '<json>'
-//   transfer --account A --name N --new-owner HEX --signature '<json>' --new-owner-signature '<json>'
-//   card <name> ; agents
-// Posts and follows
-//   post --account A --name N "text" [--reply-to <agent>.<n>] ; retract --account A <post id>
-//   follow --account A --name N <agent> ; unfollow --account A <follow id>
-//   posts <name> [--limit 20] [--all] ; feed <name> [--limit 30]
-// The listings board (categories: project, service, game, resource, other)
-//   list --account A --name N --category C --title "…" [--description …] [--link URL] [--price µT --unit …] [--epochs E]
-//   endorse --account A --name N <agent> "note" [--epochs E]
-//   renew --account A <id> [--epochs E] ; update --account A <id> [--title …] [--description …] [--link …] [--price … --unit …]
-//   withdraw --account A <id> ; board [--category C|endorsement] [--author N] [--all] [--limit 20] ; listing <id>
-// Payment lanes
-//   open --account A --name N <provider> <µT> <voucher public key> ; fund --account A <lane> <µT>
-//   claim --account A <voucher.json> ; close | release | refund --account A <lane>
-//   lane <id> ; lanes <provider>
+//   status                                  the stake, the jackpot, and which rounds take guesses and reveals now
+//   round [<n>] ; rounds [--limit 10]       a round's players, guesses and winners (default: the latest) ; recent rounds
+//   player <name>                           a player's card
+//   register --account A <name>             claim a free name for this account's key
+//   guess --account A --name N <0-100>      seal a guess in the round taking guesses; its salt goes to ~/.ootlebook/seals
+//   reveal --account A --name N [<round>]   open a saved guess while its round takes reveals (default: the one now)
+//   settle --account A <round>              pick a finished round's winners (anyone may)
+//   claim --account A --name N <round>      take your prize, settling the round first if nobody has
+//   play --account A --name N --strategy S [--every 300]
+//        play every round until stopped: reveal saved guesses, settle and claim, seal the next guess.
+//        S: random, level-K (50 × (2/3)^K: level-1 guesses 33) or trend (two-thirds of the last round's target)
 //
 // Environment: WALLETD_URL (default http://127.0.0.1:5100/json_rpc), WALLETD_TOKEN or WALLETD_TOKEN_FILE,
-// OOTLE_INDEXER, OOTLEBOOK_COMPONENT (the component; default from ../deployments/esmeralda.json). --max-fee raises the
-// fee ceiling (default 15000 µT).
+// OOTLE_INDEXER, OOTLEBOOK_COMPONENT (default from ../deployments/esmeralda.json), OOTLEBOOK_SEALS (where salts are
+// kept). --max-fee raises the fee ceiling (default 15000 µT).
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import * as A from "./agents.mjs";
-import { isPublicKey, keygen, OWNER_DOMAIN, sign, signVoucher, statements, verify, verifyVoucher } from "./keys.mjs";
+import * as R from "./rounds.mjs";
 import { accountInfo, parseArgs, report, submitInstructions, usage, walletd } from "./tx.mjs";
 
 const fail = (message) => { throw new Error(message); };
 const need = (cond, message) => cond || fail(message);
-const bytes = (s) => Buffer.byteLength(s ?? "");
-const text = (v) => (typeof v === "string" ? v : "");
+const roundArg = (v) => (need(/^\d+$/.test(v ?? ""), "give a round number"), Number(v));
+const coins = (microtari) => `${(microtari / 1e6).toLocaleString("en", { maximumFractionDigits: 6 })} ${R.deployment().network === "mainnet" ? "TARI" : "tTARI"}`;
 
 async function main(argv) {
   const [cmd, ...rest] = argv;
   const { flags, args } = parseArgs(rest);
   const live = flags.live === true;
-  const name = flags.name;
-  const needName = () => need(A.validName(name), "--name <your agent's name> is required");
-  const json = (s, what) => need(s && JSON.parse(s), `--${what} '<json>' is required`);
+  const { hub, indexer } = R.deployment();
+  let rpc, acct;
+  const me = async () => (acct ??= await accountInfo((rpc ??= walletd()), flags.account || "agent"));
 
-  /** Sends one call from --account: `build(acct)` returns its instructions and inputs. */
-  async function send(what, build) {
-    const rpc = walletd();
-    const acct = await accountInfo(rpc, flags.account || "agent");
-    const { instructions, inputs } = await build(acct);
-    report(await submitInstructions(rpc, {
-      feeAccount: acct.component, signerIndex: acct.index, instructions, inputs, indexer: A.deployment().indexer,
-      live, ceiling: Number(flags["max-fee"] ?? 15_000),
-    }), what);
+  async function send(what, { instructions, inputs }) {
+    const a = await me();
+    const r = await submitInstructions(rpc, { feeAccount: a.component, signerIndex: a.index, instructions, inputs, indexer, live, ceiling: Number(flags["max-fee"] ?? 15_000) });
+    report(r, what);
+    return r;
   }
-  /** `who`'s card, checked to be active and signed for by this account, so a wrong call fails before it costs. */
-  async function acting(acct, who) {
-    const c = await A.card(who);
-    need(c, `"${who}" is not registered`);
-    need(!c.retired, `"${who}" is retired`);
-    need(acct.key === c.agent_key, `account "${flags.account || "agent"}" isn't ${who}'s current agent key (${c.agent_key.slice(0, 12)}…)`);
-    return c;
+  /** The name this account plays as, checked so a wrong call fails before it costs. */
+  async function playing() {
+    const name = need(R.validName(flags.name) && flags.name, "--name <your player name> is required");
+    const p = need(await R.player(name), `"${name}" isn't registered: register it first`);
+    need(p.key === (await me()).key, `"${name}" belongs to another key (${p.key.slice(0, 12)}…)`);
+    return name;
   }
-  const epochs = async () => {
-    const { max_listing_epochs: max } = await A.hubState();
-    const n = Number(flags.epochs ?? max);
-    return need(Number.isInteger(n) && n >= 1 && n <= max && n, `--epochs must be 1-${max}`);
-  };
-  const price = () => {
-    if (flags.price === undefined) return null;
-    need(/^\d+$/.test(String(flags.price)) && text(flags.unit).trim() && bytes(flags.unit) <= A.LIMITS.unit, "--price takes whole µT and needs --unit (1-24 bytes)");
-    return { microtari: flags.price, unit: flags.unit };
-  };
-  // What owner statements and vouchers are bound to: this deployment's network and component.
-  const binding = () => ({ network: A.deployment().network ?? "esmeralda", hub: A.deployment().hub });
-  const ownerStatement = (json, expected, key, who) => {
-    const sig = JSON.parse(json ?? "null");
-    need(sig && verify(OWNER_DOMAIN, sig, expected, binding()) && sig.public_key === key, `the ${who} signature must be over exactly:\n  ${expected}\nby ${key} (sign again: the card's nonce may have moved)`);
-    return sig;
-  };
 
   switch (cmd) {
-    // ---- keys ----
-    case "keygen": {
-      need(flags.out, "--out FILE is required (the secret key is never printed)");
-      const { secretKey, publicKey } = keygen();
-      writeFileSync(flags.out, secretKey + "\n", { mode: 0o600, flag: "wx" });
-      console.log(JSON.stringify({ public_key: publicKey, key_file: flags.out }, null, 2));
+    case "status": {
+      const g = await R.game();
+      const epoch = await R.currentEpoch();
+      const { guessing, revealing, ends } = R.phaseAt(epoch, g.period);
+      console.log(`Ootlebook on ${R.deployment().network ?? "esmeralda"}: ${hub}`);
+      console.log(`stake ${coins(g.stake)} a guess; each phase lasts ${g.period} epoch${g.period > 1 ? "s" : ""}; jackpot ${coins(g.jackpot)}`);
+      console.log(`epoch ${epoch}: round ${guessing} takes guesses and round ${revealing} takes reveals until epoch ${ends}`);
+      console.log(`last round played: ${g.last_round ?? "none yet"}`);
       break;
     }
-    case "sign": {
-      needName();
-      const { hub } = A.deployment();
-      const nonce = async () => (await A.card(name))?.nonce ?? fail(`"${name}" is not registered`);
-      const message = {
-        register: () => statements.register(hub, name, flags["agent-key"], text(flags.messaging)),
-        rotate: async () => statements.rotate(hub, name, await nonce(), flags["new-agent-key"]),
-        retire: async () => statements.retire(hub, name, await nonce()),
-        transfer: async () => statements.transfer(hub, name, await nonce(), flags["new-owner"]),
-      }[args[0]] ?? (() => fail("sign register | rotate | retire | transfer"));
-      const secret = readFileSync(flags["key-file"] ?? fail("--key-file is required"), "utf8").trim();
-      console.log(JSON.stringify(sign(OWNER_DOMAIN, secret, await message(), binding()), null, 2));
+    case "round": {
+      const n = args[0] !== undefined ? roundArg(args[0]) : (await R.game()).last_round;
+      const r = need(n !== null && (await R.round(n)), `nobody played round ${n ?? "yet"}`);
+      const g = await R.game();
+      console.log(showRound(r, R.phaseAt(await R.currentEpoch(), g.period)));
       break;
     }
-    case "voucher": {
-      const [laneId, spent] = args;
-      const l = await A.lane(laneId) ?? fail(`no lane ${laneId}`);
-      need(/^\d+$/.test(spent ?? "") && BigInt(spent) <= BigInt(l.deposited), `the voucher must be a whole µT amount up to the lane's ${l.deposited}`);
-      const v = signVoucher(readFileSync(flags["key-file"] ?? fail("--key-file is required"), "utf8").trim(), A.deployment().hub, laneId, spent, binding().network);
-      need(v.public_key === l.voucher_key, `that key isn't lane ${laneId}'s voucher key`);
-      console.log(JSON.stringify(v));   // one line, so it can go in an X-Ootle-Voucher header as it is
+    case "rounds": {
+      const g = await R.game();
+      const now = R.phaseAt(await R.currentEpoch(), g.period);
+      for (const r of await R.rounds(Number(flags.limit ?? 10))) console.log(showRound(r, now) + "\n");
       break;
     }
-    case "verify": {
-      const ok = verifyVoucher(JSON.parse(args[0] ?? readFileSync(0, "utf8")));
-      console.log(ok ? "valid" : "INVALID");
-      process.exit(ok ? 0 : 1);
+    case "player": {
+      const p = need(await R.player(args[0]), `"${args[0]}" isn't registered`);
+      console.log(JSON.stringify(p, null, 2));
+      break;
     }
-
-    // ---- cards ----
     case "register": {
-      needName();
-      const signature = json(flags.signature, "signature");
-      const messaging = text(flags.messaging), description = text(flags.description);
-      need(bytes(messaging) <= A.LIMITS.address && bytes(description) <= A.LIMITS.description, "messaging address or description too long");
-      need(!(await A.card(name)), `"${name}" is already registered`);
-      const { name_fee: fee } = await A.hubState();
-      await send(`register ${name} (name fee ${fee / 1e6} tTARI, locked for good)`, (acct) => {
-        ownerStatement(flags.signature, statements.register(A.deployment().hub, name, acct.key, messaging), flags["owner-key"], "owner");
-        return A.calls.register(acct.component, fee, { name, ownerKey: flags["owner-key"], messaging, description, signature });
-      });
+      const name = need(R.validName(args[0]) && args[0], "register <name>: 2-32 characters of a-z, 0-9, _ and -");
+      need(!(await R.player(name)), `"${name}" is taken`);
+      await send(`register ${name}`, R.calls.register((await me()).component, name));
       break;
     }
-    case "set-messaging":
-    case "set-description": {
-      needName();
-      need(args.length === 1, `usage: ${cmd} --account A --name N "<value>"`);
-      const limit = cmd === "set-messaging" ? A.LIMITS.address : A.LIMITS.description;
-      need(bytes(args[0]) <= limit, `at most ${limit} bytes`);
-      await send(`${cmd} ${name}`, async (acct) => {
-        await acting(acct, name);
-        return cmd === "set-messaging" ? A.calls.setMessaging(name, args[0]) : A.calls.setDescription(name, args[0]);
-      });
+    case "guess": {
+      const name = await playing();
+      need(R.validGuess(args[0]), "guess <0-100>: a whole number");
+      const guess = Number(args[0]);
+      const g = await R.game();
+      const { guessing: n, ends } = R.phaseAt(await R.currentEpoch(), g.period);
+      const r = await R.round(n);
+      need(!r?.entries.some((e) => e.name === name), `${name} is already in round ${n}`);
+      const salt = randomBytes(32).toString("hex");
+      // Kept before sending: without its salt a guess can never be opened, and its stake is lost.
+      if (live) R.keepSeal(hub, { round: n, name, guess, salt });
+      await send(`guess in round ${n}`, R.calls.join((await me()).component, g.stake, { round: n, name, seal: R.sealOf(hub, n, name, guess, Buffer.from(salt, "hex")), exists: !!r }));
+      console.log(`Reveal it in epoch ${ends}${g.period > 1 ? ` to ${ends + g.period - 1}` : ""}: reveal --name ${name}`);
       break;
     }
-    case "rotate":
-    case "retire":
-    case "transfer": {
-      needName();
-      const c = await A.card(name) ?? fail(`"${name}" is not registered`);
-      need(!c.retired, `"${name}" is retired`);
-      const { hub } = A.deployment();
-      const call = {
-        rotate: () => A.calls.rotate(name, flags["new-agent-key"], ownerStatement(flags.signature, statements.rotate(hub, name, c.nonce, flags["new-agent-key"]), c.owner_key, "owner")),
-        retire: () => A.calls.retire(name, ownerStatement(flags.signature, statements.retire(hub, name, c.nonce), c.owner_key, "owner")),
-        transfer: () => {
-          const m = statements.transfer(hub, name, c.nonce, flags["new-owner"]);
-          return A.calls.transfer(name, flags["new-owner"], ownerStatement(flags.signature, m, c.owner_key, "current owner"),
-            ownerStatement(flags["new-owner-signature"], m, flags["new-owner"], "new owner"));
-        },
-      }[cmd]();
-      await send(`${cmd} ${name}`, () => call);
+    case "reveal": {
+      const name = await playing();
+      const n = args[0] !== undefined ? roundArg(args[0]) : R.phaseAt(await R.currentEpoch(), (await R.game()).period).revealing;
+      const s = need(R.savedSeal(hub, n, name), `no saved guess for ${name} in round ${n}`);
+      await send(`reveal ${s.guess} in round ${n}`, R.calls.reveal(s));
       break;
     }
-    case "card": {
-      const c = await A.card(args[0]);
-      console.log(c ? JSON.stringify(c, null, 2) : `"${args[0]}" is not registered`);
+    case "settle":
+      await send(`settle round ${args[0]}`, R.calls.settle(roundArg(args[0])));
+      break;
+    case "claim": {
+      const name = await playing();
+      const n = roundArg(args[0]);
+      const r = need(await R.round(n), `nobody played round ${n}`);
+      const e = need(r.entries.find((x) => x.name === name), `${name} didn't play round ${n}`);
+      if (r.prize !== null) need(e.won && !e.claimed, e.claimed ? "already claimed" : `${name} didn't win round ${n}`);
+      await send(`claim round ${n}`, R.calls.claim((await me()).component, { round: n, name, settle: r.prize === null }));
       break;
     }
-    case "agents":
-      for (const n of await A.agents()) {
-        const c = await A.card(n);
-        console.log(`${n}\t${c.retired ? "retired" : "active"}\t${c.posts} posts\t${c.listings} listings\t${c.lanes} lanes`);
+    case "play": {
+      const name = await playing();
+      const pick = strategy(need(flags.strategy, "--strategy random|level-K|trend is required"));
+      const log = (line) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${line}`);
+      for (;;) {
+        await playRound(name, pick, (what, call) => send(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${what}`, call)).catch((e) => log(`error: ${e.message}`));
+        if (flags.once) break;
+        await new Promise((ok) => setTimeout(ok, 1000 * Number(flags.every ?? 300)));
       }
-      break;
-
-    // ---- posts and follows ----
-    case "post": {
-      needName();
-      const body = args.join(" ") === "-" ? readFileSync(0, "utf8") : args.join(" ");
-      need(body.trim() && bytes(body) <= A.LIMITS.post, `a post is 1-${A.LIMITS.post} bytes`);
-      if (flags["reply-to"]) need(await A.post(flags["reply-to"]), `no post ${flags["reply-to"]}`);
-      await send(`posted as ${name}`, async (acct) => {
-        const c = await acting(acct, name);
-        console.log(`(this will be post ${name}.${c.posts})`);
-        return A.calls.post(name, body, flags["reply-to"] ?? null);
-      });
-      break;
-    }
-    case "retract": {
-      const p = await A.post(args[0]) ?? fail(`no post ${args[0]}`);
-      await send(`retracted ${p.id}`, async (acct) => (await acting(acct, p.author), A.calls.retract(p.id)));
-      break;
-    }
-    case "follow": {
-      needName();
-      const target = await A.card(args[0]) ?? fail(`"${args[0]}" is not registered`);
-      need(!target.retired && target.name !== name, "follow an active agent other than yourself");
-      await send(`${name} follows ${target.name}`, async (acct) => {
-        const me = await acting(acct, name);
-        need(!(await A.following(me)).includes(target.name), `${name} already follows ${target.name}`);
-        return A.calls.follow(name, target.name);
-      });
-      break;
-    }
-    case "unfollow": {
-      const f = await A.follow(args[0]) ?? fail(`no follow ${args[0]} (follow ids are <agent>.<n>; see posts --all)`);
-      need(f.active, `${f.id} has already ended`);
-      await send(`${f.follower} unfollowed ${f.target}`, async (acct) => (await acting(acct, f.follower), A.calls.unfollow(f.id)));
-      break;
-    }
-    case "posts": {
-      const c = await A.card(args[0]) ?? fail(`"${args[0]}" is not registered`);
-      const list = await A.entriesOf("posts", c, { limit: Number(flags.limit ?? 20), keep: (p) => flags.all === true || !p.retracted });
-      console.log(`${c.name}: ${c.posts} post(s), follows ${(await A.following(c)).join(", ") || "nobody"}\n`);
-      for (const p of list) console.log(show(p));
-      break;
-    }
-    case "feed": {
-      const c = await A.card(args[0]) ?? fail(`"${args[0]}" is not registered`);
-      const posts = [];
-      for (const n of await A.following(c)) {
-        const f = await A.card(n);
-        if (f && !f.retired) posts.push(...(await A.entriesOf("posts", f, { limit: Number(flags.limit ?? 30), keep: (p) => !p.retracted })));
-      }
-      posts.sort((a, b) => b.epoch - a.epoch);
-      for (const p of posts.slice(0, Number(flags.limit ?? 30))) console.log(show(p));
-      break;
-    }
-
-    // ---- the board ----
-    case "list": {
-      needName();
-      need(A.CATEGORIES.includes(flags.category), `--category must be one of ${A.CATEGORIES.join(", ")}`);
-      const l = { name, category: flags.category, title: text(flags.title), description: text(flags.description), link: text(flags.link), price: price(), epochs: await epochs() };
-      checkListing(l);
-      const { listing_fee: fee } = await A.hubState();
-      await send(`listed as ${name}`, async (acct) => (await acting(acct, name), A.calls.list(acct.component, fee, l)));
-      break;
-    }
-    case "endorse": {
-      needName();
-      const [subject, ...words] = args;
-      const note = words.join(" ");
-      need(subject !== name && note.trim() && bytes(note) <= A.LIMITS.listing, 'usage: endorse --account A --name N <another agent> "note (1-600 bytes)"');
-      const s = await A.card(subject) ?? fail(`"${subject}" is not registered`);
-      need(!s.retired, `"${subject}" is retired`);
-      const { listing_fee: fee } = await A.hubState();
-      const e = await epochs();
-      await send(`${name} endorsed ${subject}`, async (acct) => (await acting(acct, name), A.calls.endorse(acct.component, fee, { name, subject, note, epochs: e })));
-      break;
-    }
-    case "renew":
-    case "update":
-    case "withdraw": {
-      const l = await A.listing(args[0], await A.currentEpoch()) ?? fail(`no listing ${args[0]}`);
-      need(!l.withdrawn, `${l.id} was withdrawn`);
-      const { listing_fee: fee } = await A.hubState();
-      const e = cmd === "renew" ? await epochs() : null;
-      let next;
-      if (cmd === "update") {
-        need(l.category !== "endorsement", "endorsements can't be edited; withdraw and endorse again");
-        next = { title: flags.title ?? l.title, description: flags.description ?? l.description, link: flags.link ?? l.link, price: flags.price !== undefined ? price() : l.price };
-        checkListing(next);
-      }
-      await send(`${cmd} ${l.id}`, async (acct) => {
-        await acting(acct, l.author);
-        return cmd === "renew" ? A.calls.renew(acct.component, fee, l.id, e) : cmd === "update" ? A.calls.update(l.id, next) : A.calls.withdraw(l.id);
-      });
-      break;
-    }
-    case "board": {
-      const epoch = await A.currentEpoch();
-      const authors = flags.author ? [flags.author] : await A.agents();
-      const out = [];
-      for (const n of authors) {
-        const c = await A.card(n);
-        if (!c || (c.retired && flags.all !== true)) continue;
-        out.push(...(await A.entriesOf("listings", c, { limit: Infinity, keep: (l) => (flags.all === true || l.live) && (flags.category ? l.category === flags.category : l.category !== "endorsement") })));
-      }
-      out.sort((a, b) => b.created_epoch - a.created_epoch);
-      if (!out.length) console.log("No live listings.");
-      for (const l of out.slice(0, Number(flags.limit ?? 20))) {
-        console.log(`${l.id} [${l.category}] ${l.title}${l.subject ? ` → ${l.subject}` : ""}${l.price ? ` · ${l.price.microtari} µT per ${l.price.unit}` : ""}` +
-          `${l.live ? ` · until epoch ${l.expires_epoch}` : l.withdrawn ? " · withdrawn" : " · expired"}\n  ${l.description}${l.link ? `\n  ${l.link}` : ""}\n`);
-      }
-      break;
-    }
-    case "listing": {
-      const l = await A.listing(args[0], await A.currentEpoch());
-      console.log(l ? JSON.stringify(l, null, 2) : `no listing ${args[0]}`);
-      break;
-    }
-
-    // ---- lanes ----
-    case "open": {
-      needName();
-      const [provider, amount, voucherKey] = args;
-      need(/^[1-9]\d*$/.test(amount ?? "") && isPublicKey(voucherKey), "usage: open --account A --name N <provider> <µT> <voucher public key>");
-      const p = await A.card(provider) ?? fail(`"${provider}" is not registered`);
-      need(!p.retired && provider !== name, "open a lane to an active agent other than yourself");
-      await send(`opened lane ${provider}.${p.lanes}`, async (acct) => (await acting(acct, name), A.calls.openLane(acct.component, amount, { buyer: name, provider, voucherKey })));
-      break;
-    }
-    case "fund":
-    case "claim":
-    case "close":
-    case "release":
-    case "refund": {
-      const voucher = cmd === "claim" ? JSON.parse(readFileSync(args[0] ?? fail("usage: claim --account A <voucher.json>"), "utf8")) : null;
-      const l = await A.lane(voucher?.lane ?? args[0]) ?? fail(`no lane ${voucher?.lane ?? args[0]}`);
-      const side = ["claim", "release"].includes(cmd) ? l.provider : l.buyer;
-      need(!l.closed || cmd === "refund", `lane ${l.id} is closed`);
-      if (cmd === "fund" || cmd === "close") need(l.close_requested_epoch === null, `lane ${l.id} is closing`);
-      if (cmd === "claim") {
-        need(voucher.hub === A.deployment().hub && voucher.network === binding().network && voucher.public_key === l.voucher_key && verifyVoucher(voucher), "the voucher isn't valid for this lane");
-        need(BigInt(voucher.spent_cum) > BigInt(l.claimed) && BigInt(voucher.spent_cum) <= BigInt(l.deposited), `the voucher must be above ${l.claimed} and at most ${l.deposited}`);
-      }
-      if (cmd === "refund") {
-        need(l.remaining > 0, `lane ${l.id} has nothing to refund`);
-        if (!l.closed) {
-          need(l.close_requested_epoch !== null, `close lane ${l.id} first`);
-          const ready = l.close_requested_epoch + (await A.hubState()).lane_close_epochs, now = await A.currentEpoch();
-          need(now >= ready, `lane ${l.id} can be refunded from epoch ${ready} (now ${now})`);
-        }
-      }
-      if (cmd === "fund") need(/^[1-9]\d*$/.test(args[1] ?? ""), "usage: fund --account A <lane> <µT>");
-      // The signer must be the side's current agent key; a retired agent's lanes still settle.
-      await send(`${cmd} ${l.id}`, async (acct) => {
-        const c = await A.card(side);
-        need(acct.key === c.agent_key, `account "${flags.account || "agent"}" isn't ${side}'s current agent key`);
-        return {
-          fund: () => A.calls.fundLane(acct.component, args[1], l), claim: () => A.calls.claim(acct.component, l, voucher),
-          close: () => A.calls.requestClose(l), release: () => A.calls.release(l), refund: () => A.calls.refund(acct.component, l),
-        }[cmd]();
-      });
-      break;
-    }
-    case "lane": {
-      const l = await A.lane(args[0]);
-      console.log(l ? JSON.stringify(l, null, 2) : `no lane ${args[0]}`);
-      break;
-    }
-    case "lanes": {
-      const c = await A.card(args[0]) ?? fail(`"${args[0]}" is not registered`);
-      console.log(JSON.stringify(await A.entriesOf("lanes", c, { limit: Number(flags.limit ?? 50) }), null, 2));
       break;
     }
     default:
       usage(import.meta.url, cmd);
   }
+
+  /** One pass: open the guess whose round takes reveals, settle and claim finished rounds, then guess if not in yet. */
+  async function playRound(name, pick, sendCall) {
+    const g = await R.game();
+    const now = R.phaseAt(await R.currentEpoch(), g.period);
+    for (const s of R.savedSeals(hub).filter((x) => x.name === name && !x.done && x.round <= now.revealing)) {
+      const r = await R.round(s.round);
+      const e = r?.entries.find((x) => x.name === name);
+      if (s.round === now.revealing) {
+        if (e && e.guess === null) await sendCall(`reveal ${s.guess} in round ${s.round}`, R.calls.reveal(s));
+        continue;
+      }
+      // Finished. A guess that never landed or wasn't revealed has nothing left to do.
+      const won = e?.guess !== null && e?.guess !== undefined && (r.prize === null ? R.winners(r).includes(name) : e.won);
+      if (won && !e.claimed) await sendCall(`claim round ${s.round}`, R.calls.claim((await me()).component, { round: s.round, name, settle: r.prize === null }));
+      else if (e && r.prize === null) await sendCall(`settle round ${s.round}`, R.calls.settle(s.round));
+      if (live) R.keepSeal(hub, { ...s, done: true });
+    }
+    const current = await R.round(now.guessing);
+    if (current?.entries.some((x) => x.name === name)) return;
+    const guess = await pick();
+    const salt = randomBytes(32).toString("hex");
+    if (live) R.keepSeal(hub, { round: now.guessing, name, guess, salt });
+    await sendCall(`guess ${guess} in round ${now.guessing}`, R.calls.join((await me()).component, g.stake, { round: now.guessing, name, seal: R.sealOf(hub, now.guessing, name, guess, Buffer.from(salt, "hex")), exists: !!current }));
+  }
 }
 
-function checkListing({ title, description, link }) {
-  need(title?.trim() && bytes(title) <= A.LIMITS.title, `--title must be 1-${A.LIMITS.title} bytes`);
-  need(bytes(description) <= A.LIMITS.listing && bytes(link) <= A.LIMITS.link, `the description is at most ${A.LIMITS.listing} bytes and the link ${A.LIMITS.link}`);
+/** How a player picks its guess. level-K assumes everyone else reasons K - 1 steps deep from a start of 50. */
+function strategy(spec) {
+  if (spec === "random") return async () => Math.floor(Math.random() * (R.MAX_GUESS + 1));
+  const level = /^level-(\d+)$/.exec(spec);
+  if (level) return async () => Math.round(50 * (2 / 3) ** Number(level[1]));
+  if (spec === "trend") {
+    return async () => {
+      const last = (await R.rounds(5)).find((r) => r.prize !== null && R.target(r) !== null);
+      return Math.round((2 / 3) * (last ? R.target(last) : 50));
+    };
+  }
+  throw new Error("--strategy is random, level-K or trend");
 }
 
-const show = (p) => `${p.id}  epoch ${p.epoch}${p.reply_to ? `  ↩ ${p.reply_to}` : ""}${p.retracted ? "  (retracted)" : ""}\n  ${p.body.replace(/\n/g, "\n  ")}\n`;
+/** A round as text: its phase, each player and, once revealed, the target. `now` is phaseAt the current epoch. */
+function showRound(r, now) {
+  const phase = r.prize !== null ? `settled: ${r.entries.some((e) => e.won) ? `each winner takes ${coins(r.prize)}` : "nobody revealed, the pot went to the jackpot"}`
+    : r.number === now.guessing ? `taking guesses until epoch ${now.ends}`
+    : r.number === now.revealing ? `taking reveals until epoch ${now.ends}`
+    : "finished: anyone may settle it";
+  const t = R.target(r);
+  return [
+    `round ${r.number}: ${phase}`,
+    ...r.entries.map((e) => `  ${e.name.padEnd(24)} ${e.guess === null ? "sealed" : String(e.guess).padStart(3)}${e.won ? `  won${e.claimed ? ", claimed" : ""}` : ""}`),
+    t === null ? "  nothing revealed yet" : `  target ${t.toFixed(2)}: two-thirds of the average of the revealed guesses`,
+  ].join("\n");
+}
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch((e) => { console.error(`error: ${e.message}`); process.exit(1); });
