@@ -59,7 +59,7 @@ async function main(argv) {
       const epoch = await R.currentEpoch();
       const { guessing, revealing, ends } = R.phaseAt(epoch, g.period);
       console.log(`Ootlebook on ${R.deployment().network ?? "esmeralda"}: ${hub}`);
-      console.log(`stake ${coins(g.stake)} a guess; each phase lasts ${g.period} epoch${g.period > 1 ? "s" : ""}; jackpot ${coins(g.jackpot)}`);
+      console.log(`stake ${coins(g.stake)} a guess; each phase lasts ${g.period} epoch${g.period > 1 ? "s" : ""}; jackpot ${coins(g.jackpot)}; forfeited ${coins(g.forfeited)}`);
       console.log(`epoch ${epoch}: round ${guessing} takes guesses and round ${revealing} takes reveals until epoch ${ends}`);
       console.log(`last round played: ${g.last_round ?? "none yet"}`);
       break;
@@ -127,7 +127,7 @@ async function main(argv) {
       const pick = strategy(need(flags.strategy, "--strategy random|level-K|counter is required"));
       const log = (line) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${line}`);
       for (;;) {
-        await playRound(name, pick, (what, call) => send(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${what}`, call)).catch((e) => log(`error: ${e.message}`));
+        await playRound(name, pick, (what, call) => send(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${what}`, call), log).catch((e) => log(`error: ${e.message}`));
         if (flags.once) break;
         // Randomised, so players started together don't all open a round at once: the second guess to land on a round
         // that didn't exist when it was built is refused (and pays its fee).
@@ -139,29 +139,33 @@ async function main(argv) {
       usage(import.meta.url, cmd);
   }
 
-  /** One pass: open the guess whose round takes reveals, settle and claim finished rounds, then guess if not in yet. */
-  async function playRound(name, pick, sendCall) {
+  /** One pass: open the guess whose round takes reveals (first: it can't wait), settle and claim finished rounds,
+   *  then guess if not in yet. A refused step is logged and tried again next pass; it doesn't hold up the others. */
+  async function playRound(name, pick, sendCall, log) {
     const g = await R.game();
     const now = R.phaseAt(await R.currentEpoch(), g.period);
-    for (const s of R.savedSeals(hub).filter((x) => x.name === name && !x.done && x.round <= now.revealing)) {
+    const step = (what, call) => sendCall(what, call).then(() => true, (e) => (log(`${what}: ${e.message}`), false));
+    const mine = R.savedSeals(hub).filter((x) => x.name === name && !x.done && x.round <= now.revealing).sort((a, b) => b.round - a.round);
+    for (const s of mine) {
       const r = await R.round(s.round);
       const e = r?.entries.find((x) => x.name === name);
       if (s.round === now.revealing) {
-        if (e && e.guess === null) await sendCall(`reveal ${s.guess} in round ${s.round}`, R.calls.reveal(s));
+        if (e && e.guess === null) await step(`reveal ${s.guess} in round ${s.round}`, R.calls.reveal(s));
         continue;
       }
       // Finished. A guess that never landed or wasn't revealed has nothing left to do.
       const won = e?.guess !== null && e?.guess !== undefined && (r.prize === null ? R.winners(r).includes(name) : e.won);
-      if (won && !e.claimed) await sendCall(`claim round ${s.round}`, R.calls.claim((await me()).component, { round: s.round, name, settle: r.prize === null }));
-      else if (e && r.prize === null) await sendCall(`settle round ${s.round}`, R.calls.settle(s.round));
-      if (live) R.keepSeal(hub, { ...s, done: true });
+      const done = won && !e.claimed ? await step(`claim round ${s.round}`, R.calls.claim((await me()).component, { round: s.round, name, settle: r.prize === null }))
+        : e && r.prize === null ? await step(`settle round ${s.round}`, R.calls.settle(s.round))
+        : true;
+      if (done && live) R.keepSeal(hub, { ...s, done: true });
     }
     const current = await R.round(now.guessing);
     if (current?.entries.some((x) => x.name === name)) return;
-    const guess = await pick(name);
-    const salt = randomBytes(32).toString("hex");
-    if (live) R.keepSeal(hub, { round: now.guessing, name, guess, salt });
-    await sendCall(`guess ${guess} in round ${now.guessing}`, R.calls.join((await me()).component, g.stake, { round: now.guessing, name, seal: R.sealOf(hub, now.guessing, name, guess, Buffer.from(salt, "hex")), exists: !!current }));
+    // A try that timed out may still land: send the same seal again, so the saved salt opens whichever one does.
+    const s = R.savedSeal(hub, now.guessing, name) ?? { round: now.guessing, name, guess: await pick(name), salt: randomBytes(32).toString("hex") };
+    if (live) R.keepSeal(hub, s);
+    await step(`guess ${s.guess} in round ${s.round}`, R.calls.join((await me()).component, g.stake, { round: s.round, name, seal: R.sealOf(hub, s.round, name, s.guess, Buffer.from(s.salt, "hex")), exists: !!current }));
   }
 }
 
@@ -176,7 +180,7 @@ function strategy(spec) {
 
 /** A round as text: its phase, each player and, once revealed, the target. `now` is phaseAt the current epoch. */
 function showRound(r, now) {
-  const phase = r.prize !== null ? `settled: ${r.entries.some((e) => e.won) ? `each winner takes ${coins(r.prize)}` : "nobody revealed, the pot went to the jackpot"}`
+  const phase = r.prize !== null ? `settled: ${r.entries.some((e) => e.won) ? `each winner takes ${coins(r.prize)}` : "nobody revealed, so nobody won"}`
     : r.number === now.guessing ? `taking guesses until epoch ${now.ends}`
     : r.number === now.revealing ? `taking reveals until epoch ${now.ends}`
     : "finished: anyone may settle it";

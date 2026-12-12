@@ -110,10 +110,10 @@ impl Game {
         self.read(p, "get_round", args![round]).decoded::<(RoundInfo, Round)>().expect("a round").1
     }
 
-    /// (last round, pot, jackpot)
-    fn status(&mut self, p: &Party) -> (Option<u64>, u128, u128) {
-        let (last, pot, jackpot): (Option<u64>, Amount, Amount) = self.read(p, "status", args![]).decoded().expect("status");
-        (last, pot.to_u128(), jackpot.to_u128())
+    /// (last round, pot, jackpot, forfeited)
+    fn status(&mut self, p: &Party) -> (Option<u64>, u128, u128, u128) {
+        let (last, pot, jackpot, forfeited): (Option<u64>, Amount, Amount, Amount) = self.read(p, "status", args![]).decoded().expect("status");
+        (last, pot.to_u128(), jackpot.to_u128(), forfeited.to_u128())
     }
 }
 
@@ -141,7 +141,7 @@ fn closest_to_two_thirds_of_the_average_wins_the_pot() {
     let round = g.round(&reader, 50);
     assert_eq!(round.prize, Some(Amount::from(3 * STAKE)));
     assert_eq!(round.entries.iter().map(|e| e.won).collect::<Vec<_>>(), [true, false, false]);
-    assert_eq!(g.status(&reader), (Some(50), u128::from(3 * STAKE), 0));
+    assert_eq!(g.status(&reader), (Some(50), u128::from(3 * STAKE), 0, 0));
 
     let claim = g.payout(&bob, "claim", args![50u64, "bob"]);
     g.fails(claim, &bob, "not a winner");
@@ -151,7 +151,7 @@ fn closest_to_two_thirds_of_the_average_wins_the_pot() {
     g.ok(claim, &alice);
     let claim = g.payout(&alice, "claim", args![50u64, "alice"]);
     g.fails(claim, &alice, "already claimed");
-    assert_eq!(g.status(&reader), (Some(50), 0, 0));
+    assert_eq!(g.status(&reader), (Some(50), 0, 0, 0));
     let settle = g.plain(&reader, "settle", args![50u64]);
     g.fails(settle, &reader, "already settled");
 }
@@ -207,50 +207,61 @@ fn reveals_must_match_the_seal_and_come_in_the_reveal_phase() {
     let late = g.plain(&bob, "reveal", args![10u64, "bob", 42u8, salt]);
     g.fails(late, &bob, "not taking reveals");
 
-    // Bob's unrevealed stake stays in the pot: alice, the only one revealed, takes both.
+    // Bob's unrevealed stake is forfeited, so keeping a guess back gains nothing: alice takes back only her own.
     let tx = g.plain(&bob, "settle", args![10u64]);
     g.ok(tx, &bob);
-    assert_eq!(g.round(&bob, 10).prize, Some(Amount::from(2 * STAKE)));
+    assert_eq!(g.round(&bob, 10).prize, Some(Amount::from(STAKE)));
+    assert_eq!(g.status(&bob), (Some(10), u128::from(2 * STAKE), 0, u128::from(STAKE)));
 }
 
 #[test]
-fn unclaimed_pots_and_odd_splits_roll_into_the_jackpot() {
+fn sealed_guesses_are_forfeited_and_odd_splits_roll_into_the_jackpot() {
     let (mut g, reader) = Game::deploy();
-    let alice = g.player("alice");
-    let bob = g.player("bob");
-    let carol = g.player("carol");
+    let names = ["alice", "bob", "carol", "dave"];
+    let p: Vec<Party> = names.iter().map(|n| g.player(n)).collect();
 
-    // Round 1: nobody reveals, so both stakes go to the jackpot.
+    // Round 1: nobody reveals, so both stakes are forfeited and nobody wins.
     g.set_epoch(2);
-    g.join(&alice, "alice", 1, 10);
-    g.join(&bob, "bob", 1, 20);
-    // Round 3, which names round 1 as the one before: a three-way tie.
+    g.join(&p[0], "alice", 1, 10);
+    g.join(&p[1], "bob", 1, 20);
+    // Round 3, which names round 1 as the one before: three guess 20 and dave 100. Two-thirds of the average is 26.67,
+    // so the three 20s share the four stakes.
     g.set_epoch(6);
-    let a = g.join(&alice, "alice", 3, 50);
-    let b = g.join(&bob, "bob", 3, 50);
-    let c = g.join(&carol, "carol", 3, 50);
-    assert_eq!(g.round(&reader, 3).entries.len(), 3);
+    let guesses = [20u8, 20, 20, 100];
+    let salts: Vec<Hash32> = (0..4).map(|i| g.join(&p[i], names[i], 3, guesses[i])).collect();
     g.set_epoch(8);
-    g.reveal(&alice, "alice", 3, 50, a);
-    g.reveal(&bob, "bob", 3, 50, b);
-    g.reveal(&carol, "carol", 3, 50, c);
+    for i in 0..4 {
+        g.reveal(&p[i], names[i], 3, guesses[i], salts[i]);
+    }
     let settle = g.plain(&reader, "settle", args![1u64]);
     g.ok(settle, &reader);
     assert_eq!(g.round(&reader, 1).prize, Some(Amount::zero()));
-    assert_eq!(g.status(&reader), (Some(3), u128::from(5 * STAKE), u128::from(2 * STAKE)));
+    assert_eq!(g.status(&reader), (Some(3), u128::from(6 * STAKE), 0, u128::from(2 * STAKE)));
 
     g.set_epoch(10);
     let settle = g.plain(&reader, "settle", args![3u64]);
     g.ok(settle, &reader);
-    // 5,000 among three: 1,666 each, 2 left in the jackpot.
-    let prize = 5 * STAKE / 3;
-    assert_eq!(g.round(&reader, 3).prize, Some(Amount::from(prize)));
-    assert_eq!(g.status(&reader), (Some(3), u128::from(5 * STAKE), 2));
-    for (p, name) in [(&alice, "alice"), (&bob, "bob"), (&carol, "carol")] {
-        let claim = g.payout(p, "claim", args![3u64, name]);
-        g.ok(claim, p);
+    // 4,000 among three: 1,333 each, 1 left in the jackpot.
+    let round = g.round(&reader, 3);
+    assert_eq!(round.prize, Some(Amount::from(4 * STAKE / 3)));
+    assert_eq!(round.entries.iter().map(|e| e.won).collect::<Vec<_>>(), [true, true, true, false]);
+    assert_eq!(g.status(&reader), (Some(3), u128::from(6 * STAKE), 1, u128::from(2 * STAKE)));
+    for i in 0..3 {
+        let claim = g.payout(&p[i], "claim", args![3u64, names[i]]);
+        g.ok(claim, &p[i]);
     }
-    assert_eq!(g.status(&reader), (Some(3), 2, 2));
+
+    // Round 5: alice alone wins her stake back and the jackpot with it.
+    let salt = g.join(&p[0], "alice", 5, 0);
+    g.set_epoch(12);
+    g.reveal(&p[0], "alice", 5, 0, salt);
+    g.set_epoch(14);
+    let settle = g.plain(&reader, "settle", args![5u64]);
+    g.ok(settle, &reader);
+    assert_eq!(g.round(&reader, 5).prize, Some(Amount::from(STAKE + 1)));
+    let claim = g.payout(&p[0], "claim", args![5u64, "alice"]);
+    g.ok(claim, &p[0]);
+    assert_eq!(g.status(&reader), (Some(5), u128::from(2 * STAKE), 0, u128::from(2 * STAKE)));
 }
 
 #[test]
@@ -293,7 +304,7 @@ fn any_order_of_calls_keeps_the_pot_exact() {
     let mut epoch = 40;
     g.set_epoch(epoch);
     let mut rounds: std::collections::BTreeMap<u64, (Vec<Played>, Option<u128>)> = Default::default();
-    let mut jackpot = 0u128;
+    let (mut jackpot, mut forfeited) = (0u128, 0u128);
     // A fixed run of pseudo-random steps, so a failure repeats.
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
     let mut next = |below: u64| {
@@ -346,20 +357,20 @@ fn any_order_of_calls_keeps_the_pot_exact() {
                 let tx = g.plain(&reader, "settle", args![r]);
                 if phase >= r + 2 && prize.is_none() {
                     g.ok(tx, &reader);
-                    let stakes = u128::from(STAKE) * entries.len() as u128;
                     let shown: Vec<u64> = entries.iter().filter(|e| e.revealed).map(|e| u64::from(e.guess)).collect();
                     let (n, sum) = (shown.len() as u64, shown.iter().sum::<u64>());
+                    forfeited += u128::from(STAKE) * (entries.len() as u128 - u128::from(n));
                     let best = shown.iter().map(|&g| (3 * n * g).abs_diff(2 * sum)).min();
                     let round = rounds.get_mut(&r).unwrap();
                     round.1 = Some(match best {
-                        None => { jackpot += stakes; 0 },
+                        None => 0,
                         Some(best) => {
                             let mut winners = 0u128;
                             for e in round.0.iter_mut().filter(|e| e.revealed && (3 * n * u64::from(e.guess)).abs_diff(2 * sum) == best) {
                                 e.won = true;
                                 winners += 1;
                             }
-                            let total = stakes + jackpot;
+                            let total = u128::from(STAKE) * u128::from(n) + jackpot;
                             jackpot = total % winners;
                             total / winners
                         },
@@ -392,13 +403,13 @@ fn any_order_of_calls_keeps_the_pot_exact() {
                 continue;
             },
         }
-        // The pot holds exactly the unsettled stakes, the unclaimed prizes and the jackpot.
+        // The pot holds exactly the unsettled stakes, the unclaimed prizes, the jackpot and the forfeits.
         let held: u128 = rounds.values().map(|(entries, prize)| match prize {
             None => u128::from(STAKE) * entries.len() as u128,
             Some(p) => p * entries.iter().filter(|e| e.won && !e.claimed).count() as u128,
         }).sum();
-        let (_, pot, on_chain_jackpot) = g.status(&reader);
-        assert_eq!((pot, on_chain_jackpot), (held + jackpot, jackpot), "pot and jackpot");
+        let (_, pot, on_chain_jackpot, on_chain_forfeited) = g.status(&reader);
+        assert_eq!((pot, on_chain_jackpot, on_chain_forfeited), (held + jackpot + forfeited, jackpot, forfeited), "pot, jackpot and forfeits");
     }
     assert!(passed > 30 && refused > 15, "the run should exercise both: {passed} passed, {refused} refused");
 }

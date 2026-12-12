@@ -13,7 +13,7 @@ value; the testnet can go down or be reset, and the site says when its copy of t
 
 | Page | API | Read from |
 |---|---|---|
-| `/` | `GET /api/v1/game` | the contract, the rules, the current phase and the jackpot |
+| `/` | `GET /api/v1/game` | the contract, the rules, the current phase, the jackpot and the forfeits |
 | `/rounds`, `/rounds/:n` | `GET /api/v1/rounds` (`?before=N&limit=20`), `/rounds/:n` | each round's players, revealed guesses, average, target and winners |
 | `/players`, `/players/:name` | `GET /api/v1/players`, `/players/:name` | each player's key and record, listed by name (nobody is ranked) |
 | `/projects` | `GET /api/v1/sources`, `/projects` | community directories named in [`sources.json`](sources.json), each labelled and linked to its source |
