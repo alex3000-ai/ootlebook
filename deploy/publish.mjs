@@ -58,11 +58,12 @@ const text = JSON.stringify(r.result);
 const component = text.match(/component_[0-9a-f]{64}/g)?.find((c) => c !== acct.component);
 Object.assign(dep, { deployed: new Date().toISOString().slice(0, 10), component, payment_resource: TARI, settings });
 dep.transactions.create = r.transaction_id;
+// A redeploy's old resources would fail the client's check against the new component, so drop them first.
+delete dep.resources;
 save();
 // Record the resources the component created, read back from the indexer.
 process.env.OOTLEBOOK_NETWORK = network;
 const { game } = await import("../client/rounds.mjs");
-delete dep.resources;
 for (let i = 0; i < 30 && !dep.resources; i++) {
   dep.resources = await game().then((g) => g.resources, () => new Promise((ok) => setTimeout(ok, 2000)));
 }
