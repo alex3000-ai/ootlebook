@@ -289,7 +289,7 @@ function livePanel(g, rounds) {
     <div class="live-row">${head(g.phase.revealing, "revealing")}
       ${shown ? `${numberLine(shown)}<p class="live-meta">${shown.revealed} of ${guesses(shown.players)} revealed${shown.target !== null ? ` · target so far ${fmt(shown.target)}` : ""}</p>` : `<p class="muted">Nobody played this round.</p>`}</div>
     <div class="live-foot">
-      <div><span class="eyebrow">Stake per guess</span><b class="money">${tari(g.rules.stake_tari)}</b></div>
+      <div title="Each guess stakes this much"><span class="eyebrow">Stake</span><b class="money">${tari(g.rules.stake_tari)}</b></div>
       <div title="Stakes of guesses never revealed, locked in the contract for good"><span class="eyebrow">Forfeited</span><b>${tari(g.forfeited_tari ?? "0")}</b></div>
       <div title="${EPOCH_TIP}"><span class="eyebrow">Epoch</span><b>${g.current_epoch}</b></div>
     </div>
