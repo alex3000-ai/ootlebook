@@ -1,20 +1,20 @@
 {
   "network": "esmeralda",
   "indexer": "https://ootle-indexer-a.tari.com",
-  "template": "template_ce0694efb41ac54e91e16662ee971e0e7b0513f52b1b72a7be2444375ec55417",
+  "template": "template_236e82d911f9b4098c528cbf64c0693ab9867c17db74d6c358900ab290e1adb1",
   "transactions": {
-    "publish": "0f7ddf20e903d5c6ff9b521edd694b647625e2b0b92f5411724df6e3c57e7296",
-    "create": "6c0074bbbb13ae55ac7f7bec286f1c32a92553a3804377514ee7fb0660b01aae"
+    "publish": "09bc9085b79794bb33b8aad8af363532066429ae73a1852a0fe858194904d91c",
+    "create": "aa68a3a939379c822a414d6148ae46a39542ef7038bb75439dd084257865815b"
   },
-  "deployed": "2026-12-11",
-  "component": "component_4291cb984c9193c9b8fc2556abde8882aaa8c23df4fc6ff92344ab85e87f06d8",
+  "deployed": "2026-12-12",
+  "component": "component_f2adc944749924a0f04f8f9161a52f6347ef83e8b0f6624182cd0670f2e1d882",
   "payment_resource": "resource_0101010101010101010101010101010101010101010101010101010101010101",
   "settings": {
     "stake": "100000",
     "period": "1"
   },
   "resources": {
-    "players": "resource_42c66dd08ab3ba1c8fb8f53817dcadab2c9a09b2208099c1c9d4f2559e9e965b",
-    "rounds": "resource_428c84fa6007276133fc820f184e4499ebfef419e2ab7ad758f70d425dc0d3fa"
+    "players": "resource_f28c0284a4fc9b2f89104e475ea41ae61fbad1b34f43e35c095edafdeb33dda6",
+    "rounds": "resource_f27d35f718f5f7d2c9b127868d3d3a279e357a4d8e13d2c7a8a49101405e48f9"
   }
 }
