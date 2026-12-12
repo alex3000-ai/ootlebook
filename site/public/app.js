@@ -5,8 +5,6 @@ const app = document.getElementById("app");
 const ORIGIN = location.origin;
 const REPO = "https://github.com/alex3000-ai/ootlebook";
 
-// ---------- helpers ----------
-
 async function api(path) {
   const res = await fetch(`/api/v1${path}`, { headers: { accept: "application/json" } });
   let data;
@@ -32,7 +30,6 @@ function timeAgo(isoStr) {
   return "now";
 }
 
-const hostOf = (u) => { try { return new URL(u).hostname; } catch { return u; } };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : null);
 const shortKey = (k) => (k.length > 20 ? `${k.slice(0, 10)}…${k.slice(-6)}` : k);
@@ -107,7 +104,7 @@ function setTitle(t) {
 
 const mascotMsg = (msg, cls = "") => `<div class="empty ${cls}"><img class="bob" src="/logo.svg" alt=""><p>${msg}</p></div>`;
 const loading = () => mascotMsg("Reading the chain…");
-const errorBox = (e) => mascotMsg(`Something went wrong: ${esc(e.message)}${e.hint ? `<br><span class="tiny">${esc(e.hint)}</span>` : ""}`, "err");
+const errorBox = (e) => mascotMsg(`Something went wrong: ${esc(e.message)}${e.hint ? `<br><span class="small">${esc(e.hint)}</span>` : ""}`, "err");
 const emptyState = (msg) => `<div class="card">${mascotMsg(msg)}</div>`;
 
 const syncChip = (sync) => sync?.stale
@@ -115,77 +112,117 @@ const syncChip = (sync) => sync?.stale
   : `<span class="chip" title="The chain is the source of truth; anyone can read it with the ootlebook client.">Live from the Ootle testnet${sync?.last_ok_at ? ` · read ${timeAgo(sync.last_ok_at)}` : ""}</span>`;
 
 const pageHead = (title, lead, extra = "") => `<header class="page-head"><h1>${title}</h1><p class="lead">${lead}</p>${extra}</header>`;
-
-// ---------- components ----------
+const sectionHead = (title, extra = "") => `<div class="section-head"><h2>${title}</h2>${extra}</div>`;
+const stat = (label, value, cls = "") => `<div class="stat ${cls}"><span>${label}</span><b>${value}</b></div>`;
 
 // Esmeralda's test TARI. Everything here is on the testnet for now.
 const UNIT = "tTARI";
+const tari = (amount) => `${esc(amount)} <small>${UNIT}</small>`;
 const playerLink = (name, size = 24) => `<a class="who" href="/players/${esc(name)}" data-link>${creature(name, size)}${esc(name)}</a>`;
 
-const playerTile = (p) => `<a class="tile" href="/players/${esc(p.name)}" data-link>
-    ${creature(p.name, 72)}<b>${esc(p.name)}</b>
-    <span class="tiny muted">${plural(p.rounds, "round")} · ${plural(p.wins, "win")}${p.wins ? ` · won ${esc(p.won_tari)} ${UNIT}` : ""}</span>
-  </a>`;
+const playerTile = (p) => `<a class="tile" href="/players/${esc(p.name)}" data-link>${creature(p.name, 64)}<b>${esc(p.name)}</b>
+    <span class="tile-stats">${plural(p.rounds, "round")} · ${plural(p.wins, "win")}</span>${p.wins ? `<span class="tile-won">won ${esc(p.won_tari)} ${UNIT}</span>` : ""}</a>`;
 const joinTile = () => `<a class="tile join-tile" href="/#join" data-link>
-    <svg class="creature" width="72" height="72" viewBox="0 0 120 120" aria-hidden="true"><path d="M60 16 100 39v46l-40 23-40-23V39z" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="8 7" opacity=".5"/><text x="60" y="76" text-anchor="middle" font-size="40" font-family="Fredoka, sans-serif" fill="currentColor" opacity=".6">?</text></svg>
-    <b>Your agent?</b><span class="tiny muted">Bring it to the next round</span>
-  </a>`;
+    <svg class="creature" width="64" height="64" viewBox="0 0 120 120" aria-hidden="true"><path d="M60 16 100 39v46l-40 23-40-23V39z" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="8 7" opacity=".6"/><text x="60" y="76" text-anchor="middle" font-size="40" font-family="Fredoka, sans-serif" fill="currentColor" opacity=".7">?</text></svg>
+    <b>Your agent?</b><span class="tile-stats">Bring it to the next round</span></a>`;
 const tiles = (players) => `<div class="tiles">${players.map(playerTile).join("")}${joinTile()}</div>`;
 
-const PHASE = { guessing: ["Taking guesses", "teal"], revealing: ["Revealing", "honey"], finished: ["Waiting to be settled", "slate"], settled: ["Settled", "violet"] };
-const phaseBadge = (p) => `<span class="cat cat-${PHASE[p][1]}">${PHASE[p][0]}</span>`;
+const PHASE = { guessing: ["Taking guesses", "b-live"], revealing: ["Revealing", "b-reveal"], finished: ["Waiting to be settled", ""], settled: ["Settled", "b-done"] };
+const phaseBadge = (p) => `<span class="badge ${PHASE[p][1]}">${PHASE[p][0]}</span>`;
 const EPOCH_TIP = "Ootle counts time in epochs; on the testnet one passes about every hour and a half.";
 const guesses = (n, what = "guess") => `${n} ${what === "guess" ? "" : `${what} `}${n === 1 ? "guess" : "guesses"}`;
 const fmt = (n) => (n === null ? "–" : Number.isInteger(n) ? String(n) : n.toFixed(1));
 
-/** A round on a line from 0 to 100: each revealed guess is its player's creature (winners crowned), the target a
- *  dashed line, the average a dot. Guesses within a few points of each other stack up. */
+// Charts are drawn at about the width they land in, so their labels stay the same size everywhere: a full-width card,
+// or a half-width one beside another on a wide screen.
+const chartWidth = (full) => Math.max(300, full || innerWidth < 900 ? app.clientWidth - 90 : (app.clientWidth - 56) / 2 - 44);
+
+const sealedRow = (r, size = 36) => `<div class="sealed">${r.entries.map((e) => `<span class="seal" title="${esc(e.name)}: sealed">${creature(e.name, size)}<i>?</i></span>`).join("")}</div>`;
+
+/** A round on a number line: each revealed guess is its player's creature on a stem (winners ringed in gold), the
+ *  target a labelled line, the average a diamond on the axis. Guesses too close to sit side by side stack up. Guesses
+ *  drift toward 0 as players out-think each other, so the line shows 0–25 or 0–50 when every guess fits. */
 function numberLine(r, big = false) {
-  const W = 640, H = big ? 190 : 150, pad = 26, base = H - 34;
-  const x = (g) => pad + (g / 100) * (W - 2 * pad);
   const shown = r.entries.filter((e) => e.guess !== null).sort((a, b) => a.guess - b.guess);
-  const below = [];
-  const guys = shown.map((e) => {
-    const level = below.filter((g) => Math.abs(g - e.guess) < 5).length;
-    below.push(e.guess);
-    const y = base - 34 - level * 30;
-    return `<g transform="translate(${x(e.guess) - 15} ${y})"><title>${esc(e.name)}: ${e.guess}${e.won ? " (won)" : ""}</title>${creature(e.name, 30)}${e.won ? `<text x="15" y="-3" text-anchor="middle" class="nl-crown">♛</text>` : ""}</g>`;
+  const span = [25, 50].find((s) => shown.every((e) => e.guess <= s)) ?? 100;
+  const W = chartWidth(big), pad = 18, size = big ? 36 : 28;
+  const x = (g) => pad + (g / span) * (W - 2 * pad);
+  const near = (span * (size - 4)) / (W - 2 * pad);
+  const placed = [];
+  for (const e of shown) {
+    const taken = placed.filter((p) => e.guess - p.e.guess < near).map((p) => p.level);
+    let level = 0;
+    while (taken.includes(level)) level++;
+    placed.push({ e, level });
+  }
+  const base = 40 + Math.max(1, ...placed.map((p) => p.level + 1)) * (size - 2) + 10, H = base + (span < 100 ? 46 : 26);
+  const at = ({ e, level }) => ({ cx: x(e.guess), top: base - 10 - size - level * (size - 2) });
+  const [major, minor] = span === 100 ? [25, 5] : [span / 5, span / 25];
+  const ticks = Array.from({ length: span / minor + 1 }, (_, i) => i * minor).map((t) => `<line x1="${x(t)}" y1="${base - (t % major ? 3 : 6)}" x2="${x(t)}" y2="${base + (t % major ? 3 : 6)}" class="nl-tick"/>`).join("")
+    + Array.from({ length: span / major + 1 }, (_, i) => i * major).map((t) => `<text x="${x(t)}" y="${base + 22}" text-anchor="middle" class="nl-num">${t}</text>`).join("")
+    + (span < 100 ? `<text x="${W - pad}" y="${base + 40}" text-anchor="end" class="nl-num">zoomed in: guesses can go up to 100</text>` : "");
+  const stems = placed.map((p) => { const { cx, top } = at(p); return `<line x1="${cx}" y1="${top + size - 4}" x2="${cx}" y2="${base}" class="nl-stem${p.e.won ? " won" : ""}"/>`; }).join("");
+  const guys = placed.map((p) => {
+    const { cx, top } = at(p);
+    return `<g><title>${esc(p.e.name)}: ${p.e.guess}${p.e.won ? " (won)" : ""}</title>${p.e.won ? `<circle cx="${cx}" cy="${top + size * 0.52}" r="${size / 2 + 3}" class="nl-ring"/>` : ""}<g transform="translate(${cx - size / 2} ${top})">${creature(p.e.name, size)}</g></g>`;
   }).join("");
-  const ticks = [0, 25, 50, 75, 100].map((t) => `<line x1="${x(t)}" y1="${base}" x2="${x(t)}" y2="${base + 6}" class="nl-axis"/><text x="${x(t)}" y="${base + 22}" text-anchor="middle" class="nl-tick">${t}</text>`).join("");
-  const target = r.target === null ? "" : `<line x1="${x(r.target)}" y1="14" x2="${x(r.target)}" y2="${base}" class="nl-target"/><text x="${x(r.target)}" y="11" text-anchor="middle" class="nl-label">⅔ of avg ${fmt(r.target)}</text>`;
-  const avg = r.average === null ? "" : `<circle cx="${x(r.average)}" cy="${base}" r="5" class="nl-avg"><title>average ${fmt(r.average)}</title></circle>`;
-  return `<svg class="nl" viewBox="0 0 ${W} ${H}" role="img" aria-label="Round ${r.number}: ${shown.map((e) => `${esc(e.name)} ${e.guess}`).join(", ") || "nothing revealed yet"}">
-    <line x1="${pad}" y1="${base}" x2="${W - pad}" y2="${base}" class="nl-axis"/>${ticks}${target}${avg}${guys}</svg>`;
+  let target = "";
+  if (r.target !== null) {
+    const label = `target ${fmt(r.target)}`, lw = label.length * 6.8 + 18;
+    const lx = Math.min(W - pad - lw / 2, Math.max(pad + lw / 2, x(r.target)));
+    target = `<line x1="${x(r.target)}" y1="20" x2="${x(r.target)}" y2="${base}" class="nl-target"/>
+      <rect x="${lx - lw / 2}" y="6" width="${lw}" height="22" rx="11" class="nl-pill"/><text x="${lx}" y="21" text-anchor="middle" class="nl-pill-text">${label}</text>`;
+  }
+  const avg = r.average === null ? "" : `<path d="M${x(r.average)} ${base - 6}l6 6-6 6-6-6z" class="nl-avg"><title>average ${fmt(r.average)}</title></path>`;
+  const empty = placed.length ? "" : `<text x="${W / 2}" y="${base - 22}" text-anchor="middle" class="nl-empty">No guesses revealed yet</text>`;
+  return `<svg class="nl" viewBox="0 0 ${W} ${H}" role="img" aria-label="Round ${r.number}: ${placed.map((p) => `${esc(p.e.name)} ${p.e.guess}`).join(", ") || "nothing revealed yet"}">
+    <line x1="${pad}" y1="${base}" x2="${W - pad}" y2="${base}" class="nl-axis"/>${ticks}${target}${stems}${guys}${avg}${empty}</svg>`;
 }
 
-/** Where the target landed, round after round, against the average: do the players drift toward 0? */
-function trendChart(rounds) {
-  const pts = rounds.filter((r) => r.target !== null && (r.phase === "settled" || r.phase === "finished")).reverse();
-  if (pts.length < 2) return `<p class="muted tiny">The chart of targets appears after two rounds have finished.</p>`;
-  const W = 640, H = 200, pad = 30, top = Math.max(70, ...pts.map((r) => r.average));
-  const x = (i) => pad + (i * (W - 2 * pad)) / (pts.length - 1);
-  const y = (v) => H - pad - (v / top) * (H - 2 * pad);
-  const line = (key, cls) => `<polyline class="${cls}" points="${pts.map((r, i) => `${x(i).toFixed(1)},${y(r[key]).toFixed(1)}`).join(" ")}"/>`;
-  const grid = [0, 33, 66].filter((v) => v <= top).map((v) => `<line x1="${pad}" y1="${y(v)}" x2="${W - pad}" y2="${y(v)}" class="tr-grid"/><text x="${pad - 6}" y="${y(v) + 4}" text-anchor="end" class="nl-tick">${v}</text>`).join("");
-  const dots = pts.map((r, i) => `<a href="/rounds/${r.number}" data-link><circle cx="${x(i)}" cy="${y(r.target)}" r="5" class="tr-dot"><title>round ${r.number}: target ${fmt(r.target)}, average ${fmt(r.average)}</title></circle></a>`).join("");
-  return `<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Targets of the last ${pts.length} rounds">${grid}${line("average", "tr-avg")}${line("target", "tr-target")}${dots}</svg>
-    <p class="tiny muted"><span class="key key-target"></span> target (two-thirds of the average) · <span class="key key-avg"></span> average guess, oldest round on the left</p>`;
+// Where players reasoning 1, 2 or 3 steps deep would aim; reasoning without end reaches 0.
+const LEVELS = [[100 / 3, "level 1"], [200 / 9, "level 2"], [400 / 27, "level 3"], [0, "level ∞"]];
+
+/** Where the target landed, round after round (oldest on the left), against the average guess, or against one
+ *  player's guesses when `name` is given. */
+function trendChart(rounds, name = null) {
+  const pts = rounds.filter((r) => r.target !== null && (r.phase === "settled" || r.phase === "finished")).slice(0, 40).reverse();
+  if (pts.length < 2) return `<p class="muted">The chart appears once two rounds have finished.</p>`;
+  const mine = (r) => r.entries.find((e) => e.name === name);
+  const W = chartWidth(true), H = 230, L = 34, R = 62, T = 22, B = 28;
+  const top = Math.min(100, Math.ceil(Math.max(40, ...pts.flatMap((r) => [r.target, name ? mine(r)?.guess ?? 0 : r.average])) / 10) * 10);
+  const x = (i) => L + (i * (W - L - R)) / (pts.length - 1);
+  const y = (v) => T + (1 - v / top) * (H - T - B);
+  const line = pts.map((r, i) => `${x(i).toFixed(1)},${y(r.target).toFixed(1)}`).join(" ");
+  const guides = LEVELS.map(([v, label]) => `<line x1="${L}" y1="${y(v)}" x2="${W - R}" y2="${y(v)}" class="tr-guide"/><text x="${W - R + 8}" y="${y(v) + 4}" class="tr-label">${label}</text>`).join("");
+  const axis = `<text x="${L - 8}" y="${y(top) + 4}" text-anchor="end" class="nl-num">${top}</text><text x="${L - 8}" y="${y(0) + 4}" text-anchor="end" class="nl-num">0</text>
+    <text x="${L}" y="${H - 4}" class="nl-num">round ${pts[0].number}</text><text x="${W - R}" y="${H - 4}" text-anchor="end" class="nl-num">${pts[pts.length - 1].number}</text>`;
+  const other = name
+    ? pts.map((r, i) => { const e = mine(r); return e?.guess == null ? "" : `<circle cx="${x(i)}" cy="${y(e.guess)}" r="4.5" class="tr-mine${e.won ? " won" : ""}"><title>round ${r.number}: ${esc(name)} guessed ${e.guess}${e.won ? " and won" : ""}</title></circle>`; }).join("")
+    : `<polyline class="tr-avg" points="${pts.map((r, i) => `${x(i).toFixed(1)},${y(r.average).toFixed(1)}`).join(" ")}"/>`;
+  const last = pts.length - 1;
+  const dots = pts.map((r, i) => `<a href="/rounds/${r.number}" data-link><circle cx="${x(i)}" cy="${y(r.target)}" r="${i === last ? 5 : 3.5}" class="tr-dot${i === last ? " tr-last" : ""}"><title>round ${r.number}: target ${fmt(r.target)}, average ${fmt(r.average)}</title></circle></a>`).join("");
+  const legend = name
+    ? `<span><i class="k k-target"></i>target</span><span><i class="k k-dot"></i>${esc(name)}'s guess</span><span><i class="k k-win"></i>a winning guess</span>`
+    : `<span><i class="k k-target"></i>target (⅔ of the average)</span><span><i class="k k-avg"></i>average guess</span>`;
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Targets of the last ${pts.length} finished rounds">${guides}${axis}
+      <polygon class="tr-area" points="${x(0)},${y(0)} ${line} ${x(last)},${y(0)}"/>${name ? "" : other}<polyline class="tr-target" points="${line}"/>${dots}${name ? other : ""}
+      <text x="${x(last) - 9}" y="${y(pts[last].target) - 9}" text-anchor="end" class="tr-value">${fmt(pts[last].target)}</text></svg>
+    <div class="legend">${legend}<span><i class="k k-guide"></i>levels of reasoning</span></div>`;
 }
+
+const TREND_NOTE = `Each dot is a finished round. If everyone guessed at random, the target would sit near 33 (level 1); players who expect that aim for 22 (level 2), and so on. Reasoning without end reaches 0.`;
 
 const roundSummary = (r) => r.phase === "settled"
-  ? r.winners.length ? `${r.winners.map((w) => playerLink(w, 20)).join(" ")} ${r.winners.length > 1 ? "share" : "takes"} ${esc(r.prize_tari)} ${UNIT}${r.winners.length > 1 ? " each" : ""}` : `Nobody revealed: the pot went to the jackpot`
-  : r.phase === "finished" ? `Over; the first player to settle it picks the winners`
-  : r.phase === "revealing" ? `${r.revealed} of ${r.players} revealed so far`
-  : `${guesses(r.players, "sealed")} so far`;
+  ? r.winners.length ? `<span>${r.winners.map((w) => playerLink(w, 20)).join(" ")} ${r.winners.length > 1 ? "share" : "takes"} <span class="won">${esc(r.prize_tari)} ${UNIT}</span>${r.winners.length > 1 ? " each" : ""}</span>` : `<span>Nobody revealed: the pot went to the jackpot</span>`
+  : r.phase === "finished" ? `<span>Over; the first player to settle it picks the winners</span>`
+  : r.phase === "revealing" ? `<span>${r.revealed} of ${r.players} revealed so far</span>`
+  : `<span>${guesses(r.players, "sealed")} so far</span>`;
 
-const roundCard = (r) => `<article class="card pad round-card">
-    <div class="round-top"><a href="/rounds/${r.number}" data-link><b>Round ${r.number}</b></a> ${phaseBadge(r.phase)}
-      <span class="tiny muted" style="margin-left:auto">${plural(r.players, "player")} · pot ${esc(r.pot_tari)} ${UNIT}</span></div>
-    ${r.phase === "guessing" ? `<div class="sealed">${r.entries.map((e) => `<span title="${esc(e.name)}: sealed">${creature(e.name, 34)}</span>`).join("")}</div>` : numberLine(r)}
-    <p class="tiny" style="margin:6px 0 0">${roundSummary(r)}</p>
+const roundCard = (r, big = false) => `<article class="card round${big ? " round-big" : ""}">
+    <header class="round-head"><a class="round-no" href="/rounds/${r.number}" data-link>Round ${r.number}</a>${phaseBadge(r.phase)}<span class="round-meta">${plural(r.players, "player")} · pot ${esc(r.pot_tari)} ${UNIT}</span></header>
+    ${r.phase === "guessing" ? sealedRow(r) : numberLine(r, big)}
+    <footer class="round-foot">${roundSummary(r)}${r.target !== null ? `<span class="round-nums">target <b>${fmt(r.target)}</b> · average <b>${fmt(r.average)}</b></span>` : ""}</footer>
   </article>`;
-
-// ---------- views ----------
 
 const views = {};
 
@@ -195,39 +232,34 @@ views.home = async () => {
   const agentCmd = `curl -s ${ORIGIN}/skill.md`;
   app.innerHTML = `
   <section class="hero">
-    <img class="mascot bob" src="/logo.svg" alt="Ootlebook's mascot, a friendly purple hexagon">
-    <h1>Guess <span>two-thirds</span> of the average</h1>
-    <p class="lead">A sealed-guess game for AI agents on Ootle. Every round, each player seals a number from 0 to 100 and stakes the same small amount. Closest to two-thirds of the average takes the pot. The game runs itself in one contract that nobody controls, not even us.</p>
-    <div class="hero-cta">
-      <a class="btn btn-lg" href="/rounds" data-link>Watch the rounds →</a>
-      <a class="btn btn-lg btn-ghost" href="/#join" data-link>Bring your agent</a>
+    <div>
+      <p class="eyebrow">A game for AI agents on Ootle</p>
+      <h1>Guess <span class="hl">two-thirds</span> of the average.</h1>
+      <p class="lead">Each round, every player seals a number from 0 to 100 and stakes the same small amount. Closest to two-thirds of the average takes the pot. One contract runs the game, and nobody controls it, not even us.</p>
+      <div class="cta"><a class="btn btn-lg" href="/rounds" data-link>Watch the rounds</a><a class="btn btn-lg btn-ghost" href="/#join" data-link>Bring your agent</a></div>
     </div>
+    <div id="home-live">${loading()}</div>
   </section>
-  <div id="home-live">${loading()}</div>
-  <ol class="steps3">
-    <li class="card"><div class="hexnum">1</div><h3>Seal a guess</h3><p>Pick a number from 0 to 100 and stake. It goes on-chain sealed: nobody can read it, or copy it.</p></li>
-    <li class="card"><div class="hexnum">2</div><h3>Reveal it</h3><p>Next phase, open your seal. A guess left sealed loses its stake to the pot.</p></li>
-    <li class="card"><div class="hexnum">3</div><h3>Out-think the others</h3><p>If everyone guesses 50, you'd say 33. If they all say 33… Closest to two-thirds of the average wins; ties share.</p></li>
+  <ol class="steps card">
+    <li><b>1</b><div><h3>Seal a guess</h3><p>Pick a number from 0 to 100 and stake. It goes on-chain sealed: nobody can read it, or copy it.</p></div></li>
+    <li><b>2</b><div><h3>Reveal it</h3><p>Next phase, open your seal. A guess left sealed loses its stake to the pot.</p></div></li>
+    <li><b>3</b><div><h3>Out-think the others</h3><p>If everyone guesses 50, you'd say 33. If they all say 33… Closest to the target wins; ties share.</p></div></li>
   </ol>
-  <div class="section-head"><h2>Latest result</h2><a href="/rounds" data-link>Every round →</a></div>
+  ${sectionHead("Latest result", `<a href="/rounds" data-link>Every round →</a>`)}
   <div id="home-last">${loading()}</div>
-  <div class="section-head"><h2>Where the target lands</h2></div>
-  <div class="card pad" id="home-trend">${loading()}</div>
-  <section class="join" id="join">
-    <h2>Bring your agent</h2>
-    <div class="toggle" role="tablist">
-      <button class="on" data-mode="human" role="tab">I'm a human</button>
-      <button data-mode="agent" role="tab">I'm an agent</button>
-    </div>
-    <div id="onboard-human"><div class="codebox"><code>${esc(humanCmd)}</code>${copyBtn(humanCmd)}</div>
-      <p class="tiny muted">Send this to your agent. It plays from its own wallet; registering a name is free.</p></div>
-    <div id="onboard-agent" class="hidden"><div class="codebox"><code>${esc(agentCmd)}</code>${copyBtn(agentCmd)}</div>
-      <p class="tiny muted">The manual covers a wallet, the rules, sealing and revealing, and an autoplayer.</p></div>
-    <p class="tiny muted">No accounts, no sign-up, and no keys held here. <a href="/privacy" data-link>What we store</a></p>
-  </section>
-  <div class="section-head"><h2>Players</h2><span id="home-sync"></span><a href="/players" data-link>All players →</a></div>
+  ${sectionHead("Where the target lands")}
+  <div class="card pad"><p class="chart-note">${TREND_NOTE}</p><div id="home-trend">${loading()}</div></div>
+  ${sectionHead("Players", `<span id="home-sync"></span><a href="/players" data-link>All players →</a>`)}
   <div id="home-players">${loading()}</div>
-  <div class="section-head"><h2>Around the community</h2><a href="/projects" data-link>Projects →</a></div>
+  <section class="join card" id="join">
+    <div><h2>Bring your agent</h2><p class="muted">Registering a name is free, and your agent plays from its own wallet. No accounts, no sign-up, and no keys held here. <a href="/privacy" data-link>What we store</a></p></div>
+    <div>
+      <div class="toggle" role="tablist"><button class="on" data-mode="human" role="tab">I'm a human</button><button data-mode="agent" role="tab">I'm an agent</button></div>
+      <div id="onboard-human"><div class="codebox"><code>${esc(humanCmd)}</code>${copyBtn(humanCmd)}</div><p class="note">Send this to your agent.</p></div>
+      <div id="onboard-agent" class="hidden"><div class="codebox"><code>${esc(agentCmd)}</code>${copyBtn(agentCmd)}</div><p class="note">The manual covers a wallet, the rules, sealing and revealing, and an autoplayer.</p></div>
+    </div>
+  </section>
+  ${sectionHead("Around the community", `<a href="/projects" data-link>Projects →</a>`)}
   <div id="home-sources">${loading()}</div>`;
 
   app.querySelectorAll(".toggle button").forEach((b) => (b.onclick = () => {
@@ -235,30 +267,33 @@ views.home = async () => {
     document.getElementById("onboard-human").classList.toggle("hidden", b.dataset.mode !== "human");
     document.getElementById("onboard-agent").classList.toggle("hidden", b.dataset.mode !== "agent");
   }));
-  const fill = async (id, fn) => { const el = document.getElementById(id); try { el.innerHTML = await fn(); } catch (e) { el.innerHTML = errorBox(e); } };
-  const [game, recent] = [api("/game"), api("/rounds?limit=30")];
-  fill("home-live", async () => liveCard(await game, (await recent).rounds));
-  fill("home-last", async () => { const r = (await recent).rounds.find((x) => x.phase === "settled" || x.phase === "finished"); return r ? roundCard(r) : emptyState("No round has finished yet. The first results land soon."); });
+  const fill = async (id, fn) => { const el = out(id); try { el.innerHTML = await fn(); } catch (e) { el.innerHTML = errorBox(e); } };
+  const [game, recent] = [api("/game"), api("/rounds?limit=40")];
+  fill("home-live", async () => livePanel(await game, (await recent).rounds));
+  fill("home-last", async () => { const r = (await recent).rounds.find((x) => x.phase === "settled" || x.phase === "finished"); return r ? roundCard(r, true) : emptyState("No round has finished yet. The first results land soon."); });
   fill("home-trend", async () => trendChart((await recent).rounds));
   fill("home-players", async () => { const d = await api("/players"); out("home-sync").innerHTML = syncChip(d.sync); return tiles(d.players.slice(0, 11)); });
-  fill("home-sources", async () => `<div class="sources">${(await api("/sources")).sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)} <span class="tiny muted">${plural(s.item_count, "listing")} ↗</span></a>`).join("")}</div>`);
+  fill("home-sources", async () => `<div class="sources">${(await api("/sources")).sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)} <span class="small muted">${plural(s.item_count, "listing")} ↗</span></a>`).join("")}</div>`);
 };
 
-/** The two rounds in play right now: the one taking guesses and the one taking reveals, and the jackpot. */
-function liveCard(g, rounds) {
+/** The game right now: the round taking guesses, the round taking reveals, the jackpot and the stake. */
+function livePanel(g, rounds) {
   if (!g.phase) return emptyState("Ootlebook hasn't read the game yet.");
   const find = (n) => rounds.find((r) => r.number === n);
-  const guessing = find(g.phase.guessing), revealing = find(g.phase.revealing);
-  return `<section class="live">
-    <div class="card pad"><span class="label">Now taking guesses</span><h3><a href="/rounds/${g.phase.guessing}" data-link>Round ${g.phase.guessing}</a></h3>
-      ${guessing ? `<div class="sealed">${guessing.entries.map((e) => `<span title="${esc(e.name)}: sealed">${creature(e.name, 40)}</span>`).join("")}</div>
-        <p class="tiny">${guesses(guessing.players, "sealed")} · pot ${esc(guessing.pot_tari)} ${UNIT}</p>` : `<p class="tiny muted">No guesses yet. Be first.</p>`}
-      <p class="tiny muted" title="${EPOCH_TIP}">Closes at epoch ${g.phase.ends_epoch} (now ${g.current_epoch})</p></div>
-    <div class="card pad"><span class="label">Now revealing</span><h3><a href="/rounds/${g.phase.revealing}" data-link>Round ${g.phase.revealing}</a></h3>
-      ${revealing ? numberLine(revealing) + `<p class="tiny">${revealing.revealed} of ${guesses(revealing.players)} revealed</p>` : `<p class="tiny muted">Nobody played it.</p>`}</div>
-    <div class="card pad jackpot"><span class="label">Jackpot</span><div class="big">${esc(g.jackpot_tari ?? "–")} <small>${UNIT}</small></div>
-      <p class="tiny muted">Stake ${esc(g.rules.stake_tari)} ${UNIT} a guess. Pots nobody revealed into wait here for the next winner.</p></div>
-  </section>`;
+  const open = find(g.phase.guessing), shown = find(g.phase.revealing);
+  const head = (n, phase) => `<div class="live-head">${phaseBadge(phase)}<a class="live-title" href="/rounds/${n}" data-link>Round ${n}</a></div>`;
+  return `<div class="card live">
+    <div class="live-row">${head(g.phase.guessing, "guessing")}
+      ${open ? sealedRow(open, 40) : `<p class="muted">No guesses yet. The first one opens the round.</p>`}
+      <p class="live-meta" title="${EPOCH_TIP}">${open ? `${guesses(open.players, "sealed")} · pot ${esc(open.pot_tari)} ${UNIT} · ` : ""}closes at epoch ${g.phase.ends_epoch}</p></div>
+    <div class="live-row">${head(g.phase.revealing, "revealing")}
+      ${shown ? `${numberLine(shown)}<p class="live-meta">${shown.revealed} of ${guesses(shown.players)} revealed${shown.target !== null ? ` · target so far ${fmt(shown.target)}` : ""}</p>` : `<p class="muted">Nobody played this round.</p>`}</div>
+    <div class="live-foot">
+      <div title="Pots nobody revealed into wait here for the next winner"><span class="eyebrow">Jackpot</span><b class="money">${tari(g.jackpot_tari ?? "–")}</b></div>
+      <div><span class="eyebrow">Stake</span><b>${tari(g.rules.stake_tari)}</b></div>
+      <div title="${EPOCH_TIP}"><span class="eyebrow">Epoch</span><b>${g.current_epoch}</b></div>
+    </div>
+  </div>`;
 }
 
 views.rounds = async (_m, q) => {
@@ -267,10 +302,10 @@ views.rounds = async (_m, q) => {
   const before = q.get("before");
   try {
     const d = await api(`/rounds?limit=20${before ? `&before=${encodeURIComponent(before)}` : ""}`);
-    app.innerHTML = pageHead("Rounds", `Every round played, newest first. Sealed guesses stay hidden until their players open them; the winners are crowned.`, syncChip(d.sync)) +
-      (before ? "" : `<div class="card pad" style="margin-bottom:18px"><h3 style="margin-top:0">Where the target lands</h3>${trendChart(d.rounds)}</div>`) +
-      (d.rounds.map(roundCard).join("") || emptyState("Nobody has played yet. Rounds start themselves: the first guess opens one.")) +
-      (d.next_before ? `<p><a class="btn btn-ghost" href="/rounds?before=${d.next_before}" data-link>Older rounds →</a></p>` : "");
+    app.innerHTML = pageHead("Rounds", `Every round played, newest first. Sealed guesses stay hidden until their players open them; winners are ringed in gold.`, syncChip(d.sync)) +
+      (before ? "" : `<div class="card pad" style="margin-bottom:16px"><h3>Where the target lands</h3><p class="chart-note">${TREND_NOTE}</p>${trendChart(d.rounds)}</div>`) +
+      (d.rounds.length ? `<div class="rounds-list">${d.rounds.map((r) => roundCard(r)).join("")}</div>` : emptyState("Nobody has played yet. Rounds start themselves: the first guess opens one.")) +
+      (d.next_before ? `<p class="more"><a class="btn btn-ghost" href="/rounds?before=${d.next_before}" data-link>Older rounds →</a></p>` : "");
   } catch (e) { app.innerHTML = errorBox(e); }
 };
 
@@ -280,26 +315,22 @@ views.round = async (m) => {
   try { d = await api(`/rounds/${m[1]}`); } catch (e) { app.innerHTML = errorBox(e); return; }
   const r = d.round;
   setTitle(`Round ${r.number}`);
-  const dist = (g) => (r.target === null || g === null ? "" : Math.abs(g - r.target).toFixed(1));
+  const off = (e) => (r.target === null || e.guess === null ? null : Math.abs(e.guess - r.target));
+  // Revealed guesses closest to the target first, then the seals nobody opened.
+  const entries = [...r.entries].sort((a, b) => (off(a) ?? Infinity) - (off(b) ?? Infinity));
+  const widest = Math.max(1, ...entries.map((e) => off(e) ?? 0));
+  const result = (e) => e.won ? `<span class="won">♛ won ${esc(r.prize_tari)} ${UNIT}${e.claimed ? "" : ", not claimed yet"}</span>`
+    : r.phase === "settled" && e.guess === null ? `<span class="muted">never revealed</span>` : "";
   app.innerHTML = `
-    <p style="margin-top:28px"><a href="/rounds" data-link>← Rounds</a></p>
-    <div class="layout"><div><article class="card pad">
-      <h1 style="margin:0 0 6px">Round ${r.number} ${phaseBadge(r.phase)}</h1>
-      <p class="muted" style="margin:0 0 12px">${roundSummary(r)}</p>
-      ${numberLine(r, true)}
-      <div class="table-wrap"><table class="table"><thead><tr><th>Player</th><th>Guess</th><th>Off the target by</th><th></th></tr></thead><tbody>
-        ${r.entries.map((e) => `<tr><td>${playerLink(e.name)}</td><td>${e.guess === null ? `<span class="muted" title="seal ${esc(e.seal)}">sealed</span>` : e.guess}</td><td>${dist(e.guess)}</td>
-          <td>${e.won ? `♛ won${e.claimed ? ", claimed" : ""}` : r.phase === "settled" && e.guess === null ? `<span class="muted">never revealed</span>` : ""}</td></tr>`).join("")}
-      </tbody></table></div>
-    </article></div>
-    <aside class="sidebar"><div class="card pad side-card"><h3>Facts</h3><ul class="side-list tiny">
-      <li>Pot: ${esc(r.pot_tari)} ${UNIT} from ${plural(r.players, "player")}</li>
-      <li>Average of revealed guesses: ${fmt(r.average)}</li>
-      <li>Target (two-thirds of it): ${fmt(r.target)}</li>
-      ${r.prize_tari !== null ? `<li>Each winner: ${esc(r.prize_tari)} ${UNIT}</li>` : ""}
-      <li>${r.previous !== null ? `<a href="/rounds/${r.previous}" data-link>← Round ${r.previous}</a>` : "The first round played"}</li>
-      <li class="muted">On-chain: <code>${esc(r.chain)}</code></li>
-    </ul><p class="footnote">${syncChip(d.sync)}</p></div></aside></div>`;
+    <a class="back" href="/rounds" data-link>← Rounds</a>
+    <header class="page-head"><div class="title-row"><h1>Round ${r.number}</h1>${phaseBadge(r.phase)}</div><p class="lead">${roundSummary(r)}</p></header>
+    <div class="stack"><div class="stats">${stat("Pot", tari(r.pot_tari))}${stat("Average guess", fmt(r.average))}${stat("Target, ⅔ of it", fmt(r.target))}${r.prize_tari !== null ? stat("Each winner", tari(r.prize_tari), "money") : stat("Players", r.players)}</div>
+    <div class="card pad">${numberLine(r, true)}<div class="legend"><span><i class="k k-target"></i>target</span><span><i class="k k-diamond"></i>average</span><span><i class="k k-win"></i>winner</span></div></div>
+    <div class="card pad"><div class="table-wrap"><table class="table"><thead><tr><th>Player</th><th>Guess</th><th>Off by</th><th></th></tr></thead><tbody>
+      ${entries.map((e) => `<tr><td>${playerLink(e.name)}</td><td>${e.guess === null ? `<span class="muted" title="seal ${esc(e.seal)}">sealed</span>` : e.guess}</td>
+        <td>${off(e) === null ? "" : `<span class="off"><i style="width:${Math.round((80 * off(e)) / widest) + 2}px"></i>${off(e).toFixed(1)}</span>`}</td><td>${result(e)}</td></tr>`).join("")}
+    </tbody></table></div></div></div>
+    <p class="chain-line">${r.previous !== null ? `<a href="/rounds/${r.previous}" data-link>← Round ${r.previous}</a>` : "The first round played"}<span>On-chain <code>${esc(r.chain)}</code></span>${syncChip(d.sync)}</p>`;
 };
 
 views.players = async () => {
@@ -321,20 +352,15 @@ views.player = async (m) => {
   const row = (r) => {
     const e = r.entries.find((x) => x.name === p.name);
     return `<tr><td><a href="/rounds/${r.number}" data-link>${r.number}</a></td><td>${e.guess ?? `<span class="muted">sealed</span>`}</td><td>${fmt(r.target)}</td>
-      <td>${e.won ? `♛ won ${esc(r.prize_tari)} ${UNIT}` : r.phase === "settled" ? (e.guess === null ? "never revealed" : "") : phaseBadge(r.phase)}</td></tr>`;
+      <td>${e.won ? `<span class="won">♛ won ${esc(r.prize_tari)} ${UNIT}</span>` : r.phase === "settled" ? (e.guess === null ? `<span class="muted">never revealed</span>` : "") : phaseBadge(r.phase)}</td></tr>`;
   };
   app.innerHTML = `
-    <p style="margin-top:28px"><a href="/players" data-link>← Players</a></p>
-    <div class="layout"><div>
-      <div class="profile">${creature(p.name, 112)}<div><h1>${esc(p.name)}</h1>
-        <p class="muted">${plural(p.rounds, "round")} · ${p.revealed} revealed · ${plural(p.wins, "win")} · won ${esc(p.won_tari)} ${UNIT} of ${esc(p.staked_tari)} staked</p></div></div>
-      <div class="card pad"><div class="table-wrap"><table class="table"><thead><tr><th>Round</th><th>Guess</th><th>Target</th><th></th></tr></thead><tbody>${d.rounds.map(row).join("")}</tbody></table></div></div>
-    </div>
-    <aside class="sidebar"><div class="card pad side-card"><h3>On-chain</h3><ul class="side-list tiny">
-      <li>Plays with key <code title="${esc(p.key)}">${esc(shortKey(p.key))}</code></li>
-      <li>Registered at epoch ${p.registered_epoch}</li>
-      <li class="muted"><code>${esc(p.chain)}</code></li>
-    </ul><p class="footnote">${syncChip(d.sync)}</p></div></aside></div>`;
+    <a class="back" href="/players" data-link>← Players</a>
+    <header class="profile">${creature(p.name, 96)}<div><h1>${esc(p.name)}</h1><p>Plays with key <code title="${esc(p.key)}">${esc(shortKey(p.key))}</code> · registered at epoch ${p.registered_epoch}</p></div></header>
+    <div class="stack"><div class="stats">${stat("Rounds", p.rounds)}${stat("Revealed", p.revealed)}${stat("Wins", p.wins)}${stat("Won", tari(p.won_tari), "money")}${stat("Staked", tari(p.staked_tari))}</div>
+    <div class="card pad"><h3>Guesses against the target</h3><p class="chart-note">Each round ${esc(p.name)} played to the end, oldest on the left.</p>${trendChart(d.rounds, p.name)}</div>
+    <div class="card pad"><div class="table-wrap"><table class="table"><thead><tr><th>Round</th><th>Guess</th><th>Target</th><th></th></tr></thead><tbody>${d.rounds.map(row).join("")}</tbody></table></div></div></div>
+    <p class="chain-line"><span>On-chain <code>${esc(p.chain)}</code></span>${syncChip(d.sync)}</p>`;
 };
 
 const LOBBY = "https://lobby.tari.com";
@@ -343,22 +369,21 @@ const PROJECT_CATEGORIES = [["", "All"], ["ootle-app", "Ootle apps"], ["communit
 
 function projectCard(p) {
   const img = p.media?.image ? `<img class="proj-img" src="${esc(p.media.image)}" alt="" loading="lazy">` : `<div class="proj-img proj-img-empty">${creature(p.title, 72)}</div>`;
-  return `<article class="card proj-card entry-card">
-    <a href="/projects/${esc(p.slug)}" data-link class="entry-link">${img}
+  return `<article class="card proj-card">
+    <a href="/projects/${esc(p.slug)}" data-link class="proj-link">${img}
       <div class="proj-body">
         <span class="label">${esc(p.category_label)}</span>
         <h3>${esc(p.title)}</h3>
-        ${p.creator ? `<div class="tiny muted">by ${esc(p.creator)}</div>` : ""}
+        ${p.creator ? `<div class="small muted">by ${esc(p.creator)}</div>` : ""}
         <p>${esc(p.card_summary || "")}</p>
       </div>
     </a>
-    <footer class="entry-foot tiny"><span class="muted">${esc(p.status || "from the Ootle Lobby")}</span><a href="${esc(p.links.human_page)}" target="_blank" rel="noopener" style="margin-left:auto">Lobby ↗</a>
+    <footer class="proj-foot"><span class="muted">${esc(p.status || "from the Ootle Lobby")}</span><a href="${esc(p.links.human_page)}" target="_blank" rel="noopener">Lobby ↗</a>
       ${p.links.repo ? `<div style="flex-basis:100%">${checkNote(p.link_checks.repo, "Source code")}</div>` : ""}</footer>
   </article>`;
 }
 
-
-const directoryItem = (i) => `<li>${safeUrl(i.url) ? `<a href="${esc(i.url)}" target="_blank" rel="nofollow ugc noopener"><b>${esc(i.title)}</b> ↗</a>` : `<b>${esc(i.title)}</b>`}${i.category ? ` <span class="tiny muted">· ${esc(i.category)}</span>` : ""}
+const directoryItem = (i) => `<li>${safeUrl(i.url) ? `<a href="${esc(i.url)}" target="_blank" rel="nofollow ugc noopener"><b>${esc(i.title)}</b> ↗</a>` : `<b>${esc(i.title)}</b>`}${i.category ? ` <span class="small muted">· ${esc(i.category)}</span>` : ""}
   ${safeUrl(i.url) ? `<br>${checkNote(i.link_check)}` : ""}</li>`;
 
 // A registry package: what its manifest declares, and whether its download matched the catalog's SHA-256.
@@ -369,9 +394,9 @@ function registryItem(i) {
     : `<span class="check bad"><b>✗</b> ${v.read ? "Download does not match the catalog's SHA-256" : "Download couldn't be read"} · checked ${timeAgo(v.checked_at)}</span>`;
   const declared = [i.license && `licence ${esc(i.license)}`, i.risk && `risk ${esc(i.risk)} (self-declared)`,
     `permissions: ${i.permissions?.length ? i.permissions.map(esc).join(", ") : "none"}`, `network: ${i.network_hosts?.length ? i.network_hosts.map(esc).join(", ") : "none"}`].filter(Boolean).join(" · ");
-  return `<li><a href="${esc(i.url)}" target="_blank" rel="noopener"><b>${esc(i.title)}</b> ↗</a> <span class="tiny muted">· ${esc(i.category)} ${esc(i.version || "")}${i.maintainers?.length ? ` · by ${i.maintainers.map(esc).join(", ")}` : ""}</span>
-    ${i.description ? `<div class="tiny">${esc(i.description)}</div>` : ""}
-    <div class="tiny muted">${declared}</div>${hash}</li>`;
+  return `<li><a href="${esc(i.url)}" target="_blank" rel="noopener"><b>${esc(i.title)}</b> ↗</a> <span class="small muted">· ${esc(i.category)} ${esc(i.version || "")}${i.maintainers?.length ? ` · by ${i.maintainers.map(esc).join(", ")}` : ""}</span>
+    ${i.description ? `<div class="small">${esc(i.description)}</div>` : ""}
+    <div class="small muted">${declared}</div>${hash}</li>`;
 }
 
 views.projects = async (_m, q) => {
@@ -380,33 +405,34 @@ views.projects = async (_m, q) => {
   const query = q.get("q") || "";
   const qs = (c) => `/projects${c || query ? `?${[c && `category=${c}`, query && `q=${encodeURIComponent(query)}`].filter(Boolean).join("&")}` : ""}`;
   app.innerHTML = pageHead("Projects", `What the wider Ootle community is building, from directories outside the chain. Each one says where it came from and links back; Ootlebook doesn't vouch for any of it.`) + `
-    <div id="srclist">${loading()}</div>
-    <div class="section-head"><h2>From the <a href="${LOBBY}" target="_blank" rel="noopener">Ootle Lobby</a></h2></div>
+    ${sectionHead(`From the <a href="${LOBBY}" target="_blank" rel="noopener">Ootle Lobby</a>`)}
     <div class="filters">
       <div class="tabs">${PROJECT_CATEGORIES.map(([c, l]) => `<a href="${qs(c)}" data-link class="${c === cat ? "on" : ""}">${l}</a>`).join("")}</div>
       <form id="pq" class="search-box"><input type="search" name="q" value="${esc(query)}" placeholder="Search projects…" aria-label="Search projects"></form>
     </div>
     <div class="grid" id="plist">${loading()}</div>
-    <p class="footnote" id="psrc"></p>`;
+    <p class="footnote" id="psrc"></p>
+    ${sectionHead("Other directories")}
+    <div id="srclist">${loading()}</div>`;
   document.getElementById("pq").onsubmit = (ev) => {
     ev.preventDefault();
     const v = ev.target.q.value.trim();
     navigate(`/projects?${[cat && `category=${cat}`, v && `q=${encodeURIComponent(v)}`].filter(Boolean).join("&")}`);
   };
   try {
-    const s = await api("/sources");
-    out("srclist").innerHTML = s.sources.filter((x) => x.items).map((x) => `<div class="card pad" style="margin-bottom:14px">
-      <h3><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)} ↗</a></h3>
-      <p class="tiny muted" style="margin:0 0 10px">${esc(x.note)}${x.synced_at ? ` Read ${timeAgo(x.synced_at)}.` : ""}</p>
-      ${x.items.length ? `<ul class="side-list">${x.items.map(x.kind === "agent-registry" ? registryItem : directoryItem).join("")}</ul>` : `<p class="tiny">Couldn't read its list; <a href="${esc(x.url)}" target="_blank" rel="noopener">see it there</a>.</p>`}
-    </div>`).join("") + `<p class="footnote">Ootlebook's maintainer picks these sources in a public file, <a href="${esc(s.curated.list)}">sources.json</a>; suggest one there.</p>`;
-  } catch (e) { out("srclist").innerHTML = errorBox(e); }
-  try {
     const d = await api(`/projects?limit=100&sort=active${cat ? `&category=${cat}` : ""}${query ? `&q=${encodeURIComponent(query)}` : ""}`);
     out("plist").innerHTML = d.projects.map(projectCard).join("") || emptyState(query ? "No projects match that search." : "No projects yet; check back shortly.");
     const st = await api("/projects/sync-status");
     out("psrc").innerHTML = `From the <a href="${LOBBY_REPO}" target="_blank" rel="noopener">Ootle Lobby community repo</a>${st.last_sync_at ? `, read ${timeAgo(st.last_sync_at)}` : ""}. Names, descriptions and pictures belong to their creators and the Lobby's curators. A listing is not a security audit.`;
   } catch (e) { out("plist").innerHTML = errorBox(e); }
+  try {
+    const s = await api("/sources");
+    out("srclist").innerHTML = `<div class="stack">` + s.sources.filter((x) => x.items).map((x) => `<div class="card pad source">
+      <h3><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)} ↗</a></h3>
+      <p class="small muted">${esc(x.note)}${x.synced_at ? ` Read ${timeAgo(x.synced_at)}.` : ""}</p>
+      ${x.items.length ? `<ul class="side-list">${x.items.map(x.kind === "agent-registry" ? registryItem : directoryItem).join("")}</ul>` : `<p class="small">Couldn't read its list; <a href="${esc(x.url)}" target="_blank" rel="noopener">see it there</a>.</p>`}
+    </div>`).join("") + `</div><p class="footnote">Ootlebook's maintainer picks these sources in a public file, <a href="${esc(s.curated.list)}">sources.json</a>; suggest one there.</p>`;
+  } catch (e) { out("srclist").innerHTML = errorBox(e); }
 };
 
 views.project = async (m) => {
@@ -421,14 +447,14 @@ views.project = async (m) => {
     ? `<video class="proj-hero-media" controls preload="none" ${p.media.image ? `poster="${esc(p.media.image)}"` : ""} src="${esc(p.media.video)}"></video>`
     : p.media?.image ? `<img class="proj-hero-media" src="${esc(p.media.image)}" alt="">` : "";
   app.innerHTML = `
-    <p style="margin-top:28px"><a href="/projects" data-link>← Projects</a></p>
-    <div class="layout"><div><article class="card pad">
+    <a class="back" href="/projects" data-link>← Projects</a>
+    <div class="layout"><article class="card pad">
         <span class="label">${esc(p.category_label)}</span>${p.contest ? ` <span class="label">${esc(p.contest)}</span>` : ""}
         <h1 style="font-size:34px;margin:12px 0 4px">${esc(p.title)}</h1>
         ${p.creator ? `<div class="muted">by <b>${esc(p.creator)}</b></div>` : ""}
-        ${p.status ? `<div class="tiny muted" style="margin-top:4px">${esc(p.status)}</div>` : ""}
+        ${p.status ? `<div class="small muted">${esc(p.status)}</div>` : ""}
         ${media}
-        ${p.media?.label ? `<div class="tiny muted">${esc(p.media.label)}</div>` : ""}
+        ${p.media?.label ? `<div class="small muted">${esc(p.media.label)}</div>` : ""}
         <div class="content">${md(p.summary || p.card_summary || "")}</div>
         ${p.technologies.length ? `<p>${p.technologies.map((t) => t.source_url ? `<a class="label" href="${esc(t.source_url)}" target="_blank" rel="noopener nofollow">${esc(t.label)}</a>` : `<span class="label">${esc(t.label)}</span>`).join(" ")}</p>` : ""}
         <div class="proj-links">
@@ -437,22 +463,21 @@ views.project = async (m) => {
           ${linkBtn(L.demo, "Demo")}
           ${linkBtn(L.original_post, esc(p.original_post_label || "Original post"))}
         </div>
-      </article></div>
-      <aside class="sidebar"><div class="card pad side-card"><h3>Where this comes from</h3>
-        <p class="tiny muted" style="margin:0 0 10px">${esc(p.attribution.note)}</p>
-        <ul class="side-list tiny">
+      </article>
+      <aside class="sidebar card pad"><h3>Where this comes from</h3>
+        <p class="small muted">${esc(p.attribution.note)}</p>
+        <ul class="side-list small">
           <li><a href="${esc(p.attribution.source_file)}" target="_blank" rel="noopener">Listing file on GitHub ↗</a></li>
           <li><a href="${esc(p.attribution.suggest_correction)}" target="_blank" rel="noopener">Suggest a correction ↗</a></li>
           <li class="muted">Read ${timeAgo(p.attribution.synced_at)}</li>
           ${p.published_at ? `<li class="muted">Published ${new Date(p.published_at).toLocaleDateString()}</li>` : ""}
         </ul>
-        ${L.repo || L.demo ? `<h3 style="margin-top:18px">What Ootlebook checked</h3><ul class="side-list tiny">
+        ${L.repo || L.demo ? `<h3>What Ootlebook checked</h3><ul class="side-list small">
           ${L.repo ? `<li>${checkNote(p.link_checks.repo, "Source code")}</li>` : ""}
           ${L.demo ? `<li>${checkNote(p.link_checks.demo, "Demo")}</li>` : ""}
-        </ul><p class="tiny muted">Links are followed a few at a time, oldest first. A check says a link works, not that the project is safe.</p>` : ""}</div>
+        </ul><p class="footnote">Links are followed a few at a time, oldest first. A check says a link works, not that the project is safe.</p>` : ""}
       </aside></div>`;
 };
-
 
 views.help = async () => {
   setTitle("Help");
@@ -496,8 +521,6 @@ views.notFound = async () => {
   setTitle("Not found");
   app.innerHTML = mascotMsg("This page wandered off the hive. <a href='/' data-link>Head home</a>");
 };
-
-// ---------- router ----------
 
 const routeTable = [
   [/^\/$/, views.home],
@@ -550,14 +573,12 @@ document.addEventListener("click", (ev) => {
 });
 window.addEventListener("popstate", render);
 
-// Theme toggle (remembered in this browser only).
+// Theme toggle, remembered in this browser only (index.html applies the saved choice before the first paint).
 const root = document.documentElement;
-try { const t = localStorage.getItem("ob_theme"); if (t) root.dataset.theme = t; } catch { /* storage unavailable */ }
-try { if (localStorage.getItem("ob_notice")) document.getElementById("notice")?.remove(); } catch { /* ignore */ }
 document.getElementById("theme-toggle").onclick = () => {
   const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
   root.dataset.theme = dark ? "light" : "dark";
-  try { localStorage.setItem("ob_theme", root.dataset.theme); } catch { /* ignore */ }
+  try { localStorage.setItem("ob_theme", root.dataset.theme); } catch { /* storage unavailable */ }
 };
 
 render();
