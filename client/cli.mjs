@@ -2,12 +2,15 @@
 // ootlebook: sealed-guess rounds on Tari Ootle. Each round, seal a whole number from 0 to 100 and stake the same
 // amount as everyone else; whoever is closest to two-thirds of the average of the revealed guesses takes the pot.
 // Writes go through your wallet daemon and dry-run unless --live; reads need only the public indexer.
-// A = your walletd account, N = your player name.
+// A = your walletd account (--account A; "agent" if you leave it out), N = your player name.
 //
+//   balance [--account A]                   revealed and stealth tTARI of A, or of every account in the wallet
+//   reveal-funds --account A <µT>           move stealth tTARI into A's revealed balance, which pays fees and stakes
+//                                           (the dry run needs 20000 µT of stealth beyond what you reveal)
 //   status                                  the stake, the jackpot, and which rounds take guesses and reveals now
 //   round [<n>] ; rounds [--limit 10]       a round's players, guesses and winners (default: the latest) ; recent rounds
 //   player <name>                           a player's card
-//   register --account A <name>             claim a free name for this account's key
+//   register --account A <name>             claim a name for this account's key (a small fee, ~4,500 µT)
 //   guess --account A --name N <0-100>      seal a guess in the round taking guesses; its salt goes to ~/.ootlebook/seals
 //   reveal --account A --name N [<round>]   open a saved guess while its round takes reveals (default: the one now)
 //   settle --account A <round>              pick a finished round's winners (anyone may)
@@ -24,7 +27,7 @@
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import * as R from "./rounds.mjs";
-import { accountInfo, parseArgs, report, submitInstructions, usage, walletd } from "./tx.mjs";
+import { accountInfo, balances, parseArgs, report, revealFunds, submitInstructions, usage, walletd } from "./tx.mjs";
 
 const fail = (message) => { throw new Error(message); };
 const need = (cond, message) => cond || fail(message);
@@ -37,7 +40,8 @@ async function main(argv) {
   const live = flags.live === true;
   const { hub, indexer } = R.deployment();
   let rpc, acct;
-  const me = async () => (acct ??= await accountInfo((rpc ??= walletd()), flags.account || "agent"));
+  const account = flags.account || "agent";
+  const me = async () => (acct ??= await accountInfo((rpc ??= walletd()), account));
 
   async function send(what, { instructions, inputs }) {
     const a = await me();
@@ -54,6 +58,20 @@ async function main(argv) {
   }
 
   switch (cmd) {
+    case "balance": {
+      rpc ??= walletd();
+      const names = flags.account ? [account] : (await rpc("accounts.list", { offset: 0, limit: 100 })).accounts.map((a) => a.account.name);
+      for (const name of names) {
+        const b = await balances(rpc, name);
+        console.log(`${name.padEnd(16)} revealed ${coins(b.revealed)}, stealth ${coins(b.stealth)}`);
+      }
+      break;
+    }
+    case "reveal-funds": {
+      const amount = Number(need(/^[1-9]\d*$/.test(args[0] ?? "") && args[0], "reveal-funds --account A <µT>: a whole number of µT"));
+      report(await revealFunds((rpc ??= walletd()), account, amount, { live }), `reveal ${amount} µT in ${account}`);
+      break;
+    }
     case "status": {
       const g = await R.game();
       const epoch = await R.currentEpoch();
@@ -100,7 +118,7 @@ async function main(argv) {
       // Kept before sending: without its salt a guess can never be opened, and its stake is lost.
       if (live) R.keepSeal(hub, { round: n, name, guess, salt });
       await send(`guess in round ${n}`, R.calls.join((await me()).component, g.stake, { round: n, name, seal: R.sealOf(hub, n, name, guess, Buffer.from(salt, "hex")), exists: !!r }));
-      console.log(`Reveal it in epoch ${ends}${g.period > 1 ? ` to ${ends + g.period - 1}` : ""}: reveal --name ${name}`);
+      if (live) console.log(`Reveal it in epoch ${ends}${g.period > 1 ? ` to ${ends + g.period - 1}` : ""}: reveal --account ${account} --name ${name} --live`);
       break;
     }
     case "reveal": {

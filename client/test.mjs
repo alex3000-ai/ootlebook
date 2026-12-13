@@ -95,7 +95,7 @@ test("saved salts are readable only by their owner", () => {
   assert.equal(statSync(join(folder, "7.alice.json")).mode & 0o777, 0o600);
 });
 
-import { callMethod, cbor, feeWithMargin, parseArgs, rejection, submitInstructions } from "./tx.mjs";
+import { balances, callMethod, cbor, feeWithMargin, parseArgs, rejection, revealFunds, submitInstructions, TARI } from "./tx.mjs";
 const h = (b) => Buffer.from(b).toString("hex");
 
 test("CBOR arguments match what walletd's manifest compiler produced on Esmeralda", () => {
@@ -204,4 +204,40 @@ test("real chain bytes read back as the game: component and a settled round", as
   } finally {
     [process.env.OOTLEBOOK_DEPLOYMENT, globalThis.fetch] = [deploymentWas, fetchWas];
   }
+});
+
+/** A walletd holding `stealth` µT for one account: dry runs cost `fee`, and the calls made are recorded. */
+function fakeWallet({ stealth, fee = 12_000, outcome = { Accept: {} } }) {
+  const calls = [];
+  const rpc = async (method, params) => {
+    calls.push({ method, ...params });
+    if (method === "accounts.get_balances") return { balances: [{ resource_address: TARI, balance: "5", confidential_balance: String(stealth) }] };
+    if (method === "accounts.get") return { address: "otl_esm_own" };
+    if (method === "accounts.stealth_transfer") return params.dry_run ? { required_fees: fee, result: outcome } : { transaction_id: "t1" };
+    return { status: "Accepted", final_fee: calls.find((c) => c.dry_run === false).max_fee };
+  };
+  return { rpc, calls };
+}
+
+test("balance reads the revealed and the stealth part of tTARI", async () => {
+  assert.deepEqual(await balances(fakeWallet({ stealth: 37_808 }).rpc, "kit"), { revealed: 5, stealth: 37_808 });
+});
+
+test("reveal-funds refuses an amount the fee ceiling leaves no room for, and says by how much", async () => {
+  const { rpc, calls } = fakeWallet({ stealth: 37_808 });
+  await assert.rejects(revealFunds(rpc, "kit", 30_000, { live: true }), /short by 12192 µT.*Reveal at most 17808 µT/);
+  assert.deepEqual(calls.map((c) => c.method), ["accounts.get_balances"], "nothing was sent");
+  await assert.rejects(revealFunds(fakeWallet({ stealth: 5_000 }).rpc, "kit", 1, { live: false }), /Reveal at most 0 µT/);
+});
+
+test("reveal-funds sends the stealth to the account's own address, charging the dry run's fee with margin", async () => {
+  const dry = fakeWallet({ stealth: 100_000 });
+  assert.deepEqual(await revealFunds(dry.rpc, "kit", 50_000, { live: false }), { dry_run: true, required_fee: feeWithMargin(12_000) });
+  assert.equal(dry.calls.filter((c) => c.dry_run === false).length, 0);
+  const live = fakeWallet({ stealth: 100_000 });
+  assert.deepEqual(await revealFunds(live.rpc, "kit", 50_000, { live: true }), { transaction_id: "t1", fee: feeWithMargin(12_000) });
+  const sent = live.calls.find((c) => c.dry_run === false);
+  assert.deepEqual(sent.transfers, [{ destination_address: "otl_esm_own", blinded_output_amount: 0, revealed_output_amount: 50_000, pay_to: "StealthPublicKey", attach_sender_address: false }]);
+  assert.equal(sent.max_fee, 15_500);
+  await assert.rejects(revealFunds(fakeWallet({ stealth: 100_000, outcome: { Reject: "no" } }).rpc, "kit", 1, { live: true }), /dry run rejected: no/);
 });
