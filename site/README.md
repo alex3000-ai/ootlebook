@@ -53,7 +53,7 @@ npm run dev                                         # http://localhost:8787
 BASE=http://localhost:8787 npm test                 # manual, read API, pages
 BASE=http://localhost:8787 npm run test:chain       # the mirror and sources against a simulated indexer on :5198
 BASE=http://localhost:8787 npm run test:projects    # Ootle Lobby mirror (network)
-npm run test:render                                 # pages draw in headless Chrome, on its own server and seeded database
+npm run test:render                                 # pages and round/player views draw in headless Chrome, on its own seeded server
 ```
 
 `BASE=https://ootlebook.com npm run test:render` checks the live site instead, for example right after a deploy.

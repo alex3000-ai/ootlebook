@@ -12,7 +12,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SITE = fileURLToPath(new URL("..", import.meta.url));
-const PAGES = ["/", "/rounds", "/players"];
+// Each page and what its main view must show: its own heading, not a fallback.
+const PAGES = [["/", "<h1>Guess"], ["/rounds", "<h1>Rounds"], ["/players", "<h1>Players"]];
+// Detail pages need the seeded rounds and players (and a round and a player nobody has), so they only run on our server.
+const NOT_FOUND = "wandered off the hive";
+const DETAIL_PAGES = [
+  ["/rounds/0", "<h1>Round 0"], ["/rounds/3", "<h1>Round 3"], ["/rounds/4", "<h1>Round 4"], ["/players/ana", "<h1>ana"],
+  ["/rounds/999", NOT_FOUND], ["/players/nobody", NOT_FOUND],
+];
 const tmp = mkdtempSync(join(tmpdir(), "ootlebook-render-"));
 let failures = 0;
 let server;
@@ -79,23 +86,22 @@ async function startServer() {
 
 // Chrome logs a page's console output to stderr; an uncaught exception or unhandled promise rejection is the line
 // that starts with "Uncaught". The virtual-time budget lets the page's fetches finish before the DOM is dumped.
-function render(url) {
+function render(url, expected) {
   const r = spawnSync("google-chrome", ["--headless=new", "--disable-gpu", `--user-data-dir=${join(tmp, "chrome")}`, "--enable-logging=stderr", "--v=0", "--virtual-time-budget=8000", "--dump-dom", url],
     { encoding: "utf8", timeout: 60000, maxBuffer: 1 << 25 });
   if (r.error) throw r.error;
   const main = /<main id="app"[^>]*>([\s\S]*?)<\/main>/.exec(r.stdout)?.[1] ?? "";
   return [
     ...r.stderr.split("\n").filter((l) => /:CONSOLE.*"Uncaught/.test(l)),
-    // Every view starts with an h1 (the noscript text and the loading mascot have none).
-    ...(main.includes("<h1") ? [] : ["the main view drew no page"]),
+    ...(main.includes(expected) ? [] : [`the main view doesn't show ${expected}`]),
     ...(main.includes("Something went wrong") ? ["the main view shows its error box"] : []),
   ];
 }
 
 try {
   const base = process.env.BASE || (await startServer());
-  for (const path of PAGES) {
-    const problems = render(base + path);
+  for (const [path, expected] of process.env.BASE ? PAGES : [...PAGES, ...DETAIL_PAGES]) {
+    const problems = render(base + path, expected);
     check(!problems.length, `page ${path} renders`, problems);
   }
 } finally {
