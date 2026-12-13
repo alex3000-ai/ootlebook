@@ -16,5 +16,18 @@
   "resources": {
     "players": "resource_f28c0284a4fc9b2f89104e475ea41ae61fbad1b34f43e35c095edafdeb33dda6",
     "rounds": "resource_f27d35f718f5f7d2c9b127868d3d3a279e357a4d8e13d2c7a8a49101405e48f9"
+  },
+  "faucet": {
+    "template": "template_b1e1e667aeb7fd521e9988808a7dfac232d6854632bf1d4a3f11abc7f98fdcc0",
+    "transactions": {
+      "publish": "35247db4e8934cbdc2bf90793d099e2c5d8a9a8b015816b2b8bd7be19329f8b6",
+      "create": "80b21c0e892f3be38469ed14b3ca2c10c573f865d9a62a44a4fe3318a66a3b88"
+    },
+    "deployed": "2026-12-13",
+    "component": "component_2f75a1587d7adf033ba644eea78c6c495fd2303c8b6019b77eb7f8de9090b9c2",
+    "settings": {
+      "amount": "1200000",
+      "per_epoch": "10"
+    }
   }
 }
