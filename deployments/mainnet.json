@@ -1,4 +1,34 @@
 {
   "network": "mainnet",
-  "indexer": "https://indexer-a.ootle.tari.com"
+  "indexer": "https://indexer-a.ootle.tari.com",
+  "faucet": {
+    "template": "template_af3663a88c8e13b0b42cb44ee98e8638cbc43c3e5b20853cdcb17b1502f505c5",
+    "transactions": {
+      "publish": "8879b349c74d34fc9b6d5effc022cdd2d811c74e7c2aa7d8cbff437b09790b90",
+      "create": "80ef8af9500fdae5c2122fe0a68673453dc8e89c95bd3758c142c9a8e8b7260f"
+    },
+    "deployed": "2026-12-13",
+    "component": "component_81f6a8212f34aab56515c4ec91ce213dd0765df1a034d1c2c961675d7a9de671",
+    "settings": {
+      "amount": "1000000000",
+      "per_epoch": "10"
+    },
+    "chips": "resource_818031559422ec1a4b1b0f07a5725742baea3addea756a0b9a30b5eb9b0bb520"
+  },
+  "template": "template_d040a9043f20ef3fa1265995dc6c540b3ed021624bd3098813ceae9a485d6d8f",
+  "transactions": {
+    "publish": "01b5a1e0f363b12791642c225ee83c0ee7cd015b536c62b72d3f855916470e29",
+    "create": "bf749f520f1b560c9bb6010fc653feb6e551eeb3bf83d60fb9f7e5d5c6fdc30d"
+  },
+  "deployed": "2026-12-13",
+  "component": "component_50293dc32d6441acf1b21a6cd336b3da54f13b9026f6e5e11fd6f3af32540d11",
+  "payment_resource": "resource_818031559422ec1a4b1b0f07a5725742baea3addea756a0b9a30b5eb9b0bb520",
+  "settings": {
+    "stake": "10000000",
+    "period": "3"
+  },
+  "resources": {
+    "players": "resource_50a74fb393ca1f7b8a62f2add44b16d5b9902e1063eff3560b075e797e0998e5",
+    "rounds": "resource_501c674e6e50dd4ff1c06e6c30a164a2b11a18e263be6da5a4676357a9c87c95"
+  }
 }
