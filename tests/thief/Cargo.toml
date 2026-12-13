@@ -1,0 +1,13 @@
+# Test only: a template that tries to mint someone else's resource (tests/tests/chips.rs).
+[package]
+name = "ootlebook-thief"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+tari_template_lib.workspace = true

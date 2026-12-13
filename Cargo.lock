@@ -1928,7 +1928,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ootlebook-chips"
+version = "0.1.0"
+dependencies = [
+ "tari_template_lib",
+]
+
+[[package]]
 name = "ootlebook-faucet"
+version = "0.1.0"
+dependencies = [
+ "tari_template_lib",
+]
+
+[[package]]
+name = "ootlebook-thief"
 version = "0.1.0"
 dependencies = [
  "tari_template_lib",

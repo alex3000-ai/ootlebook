@@ -1,11 +1,11 @@
-# The Ootlebook and Ootlebook faucet templates (Rust -> wasm32-unknown-unknown) and their engine tests.
+# The Ootlebook, faucet and chips templates (Rust -> wasm32-unknown-unknown) and their engine tests.
 #
 # Build and test with rustup's toolchain first on PATH (the test harness shells out to `cargo` and
 # needs the wasm32-unknown-unknown target):
 #   PATH="$HOME/.cargo/bin:$PATH" cargo test
 [workspace]
 resolver = "2"
-members = ["template", "faucet", "tests"]
+members = ["template", "faucet", "chips", "tests", "tests/thief"]
 
 [workspace.package]
 version = "0.1.0"
