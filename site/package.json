@@ -10,6 +10,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply ootlebook-cache --remote",
     "deploy": "wrangler deploy",
     "test": "node scripts/smoke-test.mjs",
+    "test:render": "node scripts/render-test.mjs",
     "test:chain": "node scripts/chain-test.mjs",
     "test:projects": "node scripts/projects-test.mjs"
   },
