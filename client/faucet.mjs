@@ -11,48 +11,17 @@
 // Writes are dry runs unless --live. --max-fee raises the fee ceiling (default 15000 µT).
 
 import { fileURLToPath } from "node:url";
-import { currentEpoch, deployment, indexer } from "./rounds.mjs";
+import { claimFeeInstructions, currentEpoch, deployment, faucetState, hasClaimed, indexer } from "./rounds.mjs";
 import { accountInfo, callMethod, callMethodWs, cbor, parseArgs, report, run, submitInstructions, toWorkspace, usage, walletd, withdrawTari } from "./tx.mjs";
 
-const hexOf = (v) => (v?.["@cbor"] === "bytes" ? v.hex : v?.["@cbor"] === "tag" ? hexOf(v.value) : null);
+export { claimFeeInstructions, faucetState, hasClaimed };
 const tari = (µT) => `${µT / 1e6} tTARI`;
-
-/** The faucet's state, read from the indexer: [vault, receipts, amount, per_epoch, epoch, claims_in_epoch]. */
-export async function faucetState(faucet) {
-  const s = (await indexer(`/substates/${faucet}`))?.state?.up?.substate?.Component?.body?.state;
-  if (!Array.isArray(s) || s.length !== 6) throw new Error(`${faucet} is not an Ootlebook faucet`);
-  const vault = (await indexer(`/substates/vault_${hexOf(s[0])}`))?.state?.up?.substate?.Vault;
-  return {
-    receipts: hexOf(s[1]), amount: Number(s[2]), perEpoch: Number(s[3]), epoch: Number(s[4]), claimsInEpoch: Number(s[5]),
-    balance: Number(vault?.resource_container?.Stealth?.revealed_amount ?? 0),
-  };
-}
 
 /** The faucet's address: OOTLEBOOK_FAUCET, or the one in this network's deployments file. */
 export function faucetAddress() {
   const faucet = process.env.OOTLEBOOK_FAUCET || deployment().faucet?.component;
   if (!faucet) throw new Error("this network has no Ootlebook faucet yet (none in its deployments file, and OOTLEBOOK_FAUCET isn't set)");
   return faucet;
-}
-
-/** Whether `key` has used its one claim. `f` is faucetState's answer. */
-export const hasClaimed = async (f, key) => !!(await indexer(`/substates/nft_${f.receipts}_uuid_${key}`));
-
-/**
- * A claim happens wholly in the fee phase: claim, put the coins in the account (creating it if new), pay the fee
- * from them. walletd looks up every component a call names and fails on one not on the chain yet, so a new account
- * is reached through the workspace.
- */
-export function claimFeeInstructions(faucet, { component, key, exists }, maxFee) {
-  const payFee = callMethod(component, "pay_fee", [cbor.uint(maxFee)]);
-  if (!exists) payFee.CallMethod.call = { Workspace: 1 };
-  return [
-    callMethod(faucet, "claim", []),
-    toWorkspace(0),
-    { CreateAccount: { owner_public_key: key, owner_rule: null, access_rules: null, bucket_workspace_id: { id: 0, offset: null } } },
-    toWorkspace(1),
-    payFee,
-  ];
 }
 
 /** Claims for walletd account `name`, after checking the faucet would pay it. */
