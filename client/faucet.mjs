@@ -12,7 +12,7 @@
 
 import { fileURLToPath } from "node:url";
 import { claimFeeInstructions, currentEpoch, deployment, faucetState, hasClaimed, indexer } from "./rounds.mjs";
-import { accountInfo, callMethod, callMethodWs, cbor, parseArgs, report, run, submitInstructions, toWorkspace, usage, walletd, withdrawTari } from "./tx.mjs";
+import { accountInfo, callMethodWs, parseArgs, report, run, submitInstructions, usage, walletd, withdrawTari } from "./tx.mjs";
 
 export { claimFeeInstructions, faucetState, hasClaimed };
 const tari = (µT) => `${µT / 1e6} tTARI`;

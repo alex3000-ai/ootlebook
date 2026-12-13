@@ -8,8 +8,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { R, claimCoins, dep, faucet, keepSeal, newSecret, play, publicKeyOf, savedSeal, sealGuess, send, walletOf } from "../play/chain.js";
-import { callMethod, cbor, unhex } from "../../client/encode.mjs";
+import { R, claimCoins, dep, faucet, newSecret, play, publicKeyOf, savedSeal, sealGuess, send, walletOf } from "../play/chain.js";
+import { unhex } from "../../client/encode.mjs";
 
 const SEAL_VECTOR = "aea5a770ddafd06cad25a8d174f1746d09103a97e71cbb7a7f832f9b9dcdc7ff"; // template tests/rounds.rs
 const online = !process.env.OFFLINE;

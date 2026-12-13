@@ -55,8 +55,8 @@ const nft = async (kind, id) => {
   if (!resources) await game();
   return (await indexer(`/substates/nft_${strip(resources[kind])}_${id}`))?.state?.up?.substate?.NonFungible ?? null;
 };
-export const roundSubstate = (n) => `nft_${strip(resources.rounds)}_u64_${n}`;
-export const playerSubstate = (name) => `nft_${strip(resources.players)}_str_${name}`;
+const roundSubstate = (n) => `nft_${strip(resources.rounds)}_u64_${n}`;
+const playerSubstate = (name) => `nft_${strip(resources.players)}_str_${name}`;
 
 /** A player's card, or null if the name is free. */
 export async function player(name) {

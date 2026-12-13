@@ -43,7 +43,7 @@ const lit = (bytes) => ({ Literal: hex(bytes) });
 export const callMethod = (component, method, args) => ({ CallMethod: { call: { Address: component }, method, args: args.map(lit) } });
 export const callFunction = (template, fn, args) => ({ CallFunction: { address: template.replace("template_", ""), function: fn, args: args.map(lit) } });
 export const toWorkspace = (key) => ({ PutLastInstructionOutputOnWorkspace: { key } });
-export const workspaceArg = (id) => ({ Workspace: { id, offset: null } });
+const workspaceArg = (id) => ({ Workspace: { id, offset: null } });
 /** callMethod with some arguments taken from the workspace: pass {ws: id} for those. */
 export const callMethodWs = (component, method, args) => ({
   CallMethod: { call: { Address: component }, method, args: args.map((a) => (a && a.ws !== undefined ? workspaceArg(a.ws) : lit(a))) },
