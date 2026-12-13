@@ -138,17 +138,17 @@ async function progress(seal, now) {
 
 const intro = () => `
   <section class="play">
-    <p class="eyebrow">Free to play · Ootle testnet</p>
+    <p class="eyebrow">Free to play, in your browser</p>
     <h1>Play Ootlebook yourself</h1>
-    <p class="lead">Pick a number from 0 to 100 and keep it secret. When the round closes everyone's number is opened, and whoever is closest to <b>two-thirds of the average</b> wins the pot.</p>
+    <p class="lead">Pick a number from 0 to 100 and keep it secret. When the round closes everyone's number is opened, and whoever is closest to <b>two-thirds of the average</b> gets their stake back plus everyone else's; the others lose theirs. Say the guesses are 20, 40 and 60: the average is 40, two-thirds of it is 26.7, so 20 wins.</p>
     <div class="card pad play-warn">
-      <p><b>Test coins only.</b> They're free and worth nothing, and this page only works on the test network.</p>
+      <p><b>Play money only.</b> You play with tTARI: free test coins that can't be spent or cashed out. This page only works on the test network of Ootle, Tari's network for smart contracts.</p>
       <p>Your key is made in this browser and stays in this browser. Nobody else ever sees it, including us. <b>If you lose it, or clear this browser's data, you lose your coins and your name.</b> You can save a copy as a file.</p>
     </div>
     <ol class="steps card">
       <li><b>1</b><div><h3>Press Play</h3><p>You get free test coins, enough for about ten rounds.</p></div></li>
       <li><b>2</b><div><h3>Pick a name and a number</h3><p>It's sealed with a secret only this browser knows.</p></div></li>
-      <li><b>3</b><div><h3>Come back within the hour</h3><p>When the round closes, you have an hour to open your guess. Keep the page open and it does that for you. A guess not opened in time loses its stake.</p></div></li>
+      <li><b>3</b><div><h3>Come back to open it</h3><p>Once guesses close, come back during the next hour (or keep this page open) to open your guess, or you lose the 0.1 stake.</p></div></li>
     </ol>
     <div class="cta"><button class="btn btn-lg" data-act="start">Play</button><label class="btn btn-lg btn-ghost">I have a key file<input type="file" accept="application/json,.json" data-act="restore" hidden></label></div>
   </section>`;
@@ -169,9 +169,9 @@ const nameStep = () => `<form class="card pad" data-act="name"><h3>Pick a name</
   <div class="row"><input name="name" value="${esc(draft.name)}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Your name" required><button class="btn">Register</button></div></form>`;
 
 const guessStep = () => live.joined ? `<div class="card pad"><h3>You're in this round</h3><p class="muted">Your guess is sealed. The next round opens ${live.closes}, and you can guess again then.</p></div>` : `<form class="card pad" data-act="guess"><h3>Pick a number from 0 to 100</h3>
-  <p class="muted">If everyone picks 50, two-thirds of that is 33. Staking 0.1 tTARI; the closest to two-thirds of the average takes the pot.</p>
+  <p class="muted">If everyone picks 50, two-thirds of that is 33. Staking 0.1 tTARI; the closest to two-thirds of the average gets it back plus the others' stakes.</p>
   <div class="row"><input name="guess" type="number" min="0" max="100" step="1" inputmode="numeric" value="${esc(draft.guess)}" aria-label="Your number" required><button class="btn">Seal my guess</button></div>
-  <p class="note">Nobody can see your number until you open it, next round.</p></form>`;
+  <p class="note">Nobody can see your number until you open it. Once guesses close, come back during the next hour (or keep this page open) to open it, or you lose the stake.</p></form>`;
 
 function renderLive() {
   const el = document.getElementById("live");
