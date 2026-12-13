@@ -95,7 +95,7 @@ test("saved salts are readable only by their owner", () => {
   assert.equal(statSync(join(folder, "7.alice.json")).mode & 0o777, 0o600);
 });
 
-import { balances, callMethod, cbor, explain, feeWithMargin, parseArgs, rejection, revealFunds, submitInstructions, TARI, walletd } from "./tx.mjs";
+import { accountInfo, balances, callMethod, cbor, explain, feeWithMargin, parseArgs, rejection, revealFunds, submitInstructions, TARI, walletd } from "./tx.mjs";
 const h = (b) => Buffer.from(b).toString("hex");
 
 test("CBOR arguments match what walletd's manifest compiler produced on Esmeralda", () => {
@@ -283,6 +283,8 @@ test("walletd that can't be reached, or refuses the token, says so in one line",
     await assert.rejects(walletd()("accounts.list", {}), /^Error: walletd refused the token: check WALLETD_TOKEN/);
     globalThis.fetch = async () => ({ status: 404, json: async () => { throw new SyntaxError("Unexpected token '<'"); } });
     await assert.rejects(walletd()("accounts.list", {}), /isn't answering as walletd does \(HTTP 404\).*json_rpc/);
+    globalThis.fetch = async () => ({ json: async () => ({ error: { message: "Application error: 404: Not found: Account 'x' not found." } }) });
+    await assert.rejects(accountInfo(walletd(), "x"), (e) => e.noAccount === true && /walletd has no account named "x"/.test(e.message));
     process.env.WALLETD_TOKEN_FILE = join(dir, "no-such-token");
     delete process.env.WALLETD_TOKEN;
     assert.throws(() => walletd(), /can't read the walletd token file .*no-such-token: check WALLETD_TOKEN_FILE/);

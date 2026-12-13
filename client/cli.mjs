@@ -11,8 +11,9 @@
 //   round [<n>] ; rounds [--limit 10]       a round's players, guesses and winners (default: the latest) ; recent rounds
 //   player <name>                           a player's card
 //   register --account A <name>             claim a name for this account's key (a small fee, ~4,500 µT)
-//   start --name N [--account A]            everything in one go, skipping what's done: claim from the faucet if A can't pay
-//                                           for a guess, register N, then play every round like play, below
+//   start --name N [--account A]            everything in one go, skipping what's done: create A in walletd if it's missing,
+//                                           claim from the faucet if A can't pay for a guess, register N, then play every
+//                                           round like play, below
 //   guess --account A --name N <0-100>      seal a guess in the round taking guesses; its salt goes to ~/.ootlebook/seals
 //   reveal --account A --name N [<round>]   open a saved guess while its round takes reveals (default: the one now)
 //   settle --account A <round>              pick a finished round's winners (anyone may)
@@ -156,11 +157,18 @@ async function main(argv) {
       usage(import.meta.url, cmd);
   }
 
-  /** Claim, register, play: each skipped when it isn't needed, and checked before anything is spent. A dry run stops
-   *  after the first write it would make, since the steps after it depend on that one. */
+  /** Claim, register, play: each skipped when it isn't needed, and checked before anything is spent. A missing walletd
+   *  account is created first (local, free). A dry run stops after the first write it would make, since the steps
+   *  after it depend on that one. */
   async function start(name) {
-    const { key, component } = await me();
     const pick = pickGuess();
+    const missing = await me().then(() => false, (e) => { if (e.noAccount) return true; throw e; });
+    if (missing && !live) return console.log(`start ${name}: walletd has no account "${account}". With --live it creates it (local, free), then claims from the faucet, registers ${name} and plays every round`);
+    if (missing) {
+      await rpc("accounts.create", { account_name: account });
+      console.log(`created the walletd account "${account}"`);
+    }
+    const { key, component } = await me();
     const needed = (await R.game()).stake + ceiling;
     const { revealed } = await balances(rpc, account);
     const poor = revealed < needed;

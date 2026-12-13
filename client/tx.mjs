@@ -178,7 +178,8 @@ export function walletd() {
 export async function accountInfo(rpc, name) {
   // accounts.get, not accounts.list: an API key scoped to this one account may read it but not list the others.
   const a = await rpc("accounts.get", { name_or_address: { Name: name } }).catch((e) => {
-    throw new Error(/not found/i.test(e.message) ? `walletd has no account named "${name}": pass --account <one of yours> (node cli.mjs balance lists them) or create it first` : e.message);
+    if (!/not found/i.test(e.message)) throw e;
+    throw Object.assign(new Error(`walletd has no account named "${name}": pass --account <one of yours> (node cli.mjs balance lists them) or create it first`), { noAccount: true });
   });
   const index = a.account.owner_key_id?.Derived?.index;
   if (index === undefined) throw new Error(`account "${name}" has no derived key index`);
