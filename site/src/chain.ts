@@ -104,6 +104,10 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
       read++;
     }
 
+    // When the epoch turned, as near as a sync every 20 minutes can tell: halfway since the last good sync. The viewer
+    // turns it into "guesses close in about N min"; after a long gap it's unknown.
+    const [lastEpoch, lastOk] = [await getState(env, "chain_epoch"), Number(await getState(env, "chain_last_ok_at"))];
+    if (lastEpoch !== String(epoch)) stmts.push(setState(env, "chain_epoch_began", t - lastOk < 30 * 60e3 ? String(Math.round((lastOk + t) / 2)) : ""));
     stmts.push(
       setState(env, "chain_epoch", String(epoch)),
       setState(env, "chain_status", JSON.stringify({ stake: num(s[6]), period: num(s[7]), jackpot: num(s[5]), forfeited: opt(s[8]) ?? 0, last_round: lastRound })),
@@ -130,6 +134,7 @@ async function chainSync(env: Env) {
   const m = Object.fromEntries(rows.results.map((r) => [r.key, r.value]));
   return {
     epoch: m.chain_epoch ? Number(m.chain_epoch) : null,
+    epochBegan: m.chain_epoch_began ? iso(Number(m.chain_epoch_began)) : null,
     status: (m.chain_status ? JSON.parse(m.chain_status) : null) as Status | null,
     resources: (m.chain_resources ? JSON.parse(m.chain_resources) : DEPLOYMENT.resources) as Resources,
     sync: syncHealth(m.chain_last_ok_at ? Number(m.chain_last_ok_at) : null, m.chain_last_error),
@@ -192,7 +197,7 @@ function records(rounds: Array<Record<string, any>>, stake: number) {
 const recordOut = (p: Record_) => ({ ...p, won_tari: tari(p.won_microtari), staked_tari: tari(p.staked_microtari) });
 
 async function game(ctx: Ctx) {
-  const { epoch, status, resources, sync } = await chainSync(ctx.env);
+  const { epoch, epochBegan, status, resources, sync } = await chainSync(ctx.env);
   const counts = await ctx.env.DB.prepare("SELECT (SELECT COUNT(*) FROM rounds) AS rounds, (SELECT COUNT(*) FROM players) AS players").first<{ rounds: number; players: number }>();
   return json({
     ootle: {
@@ -205,7 +210,7 @@ async function game(ctx: Ctx) {
       unrevealed: "a guess not revealed in time forfeits its stake for good",
       seal: "blake2b-256(\"ootlebook-seal-v1|<component>|<round>|<name>|<guess>|\" followed by a secret 32-byte salt)",
     },
-    current_epoch: epoch, phase: status ? phaseAt(epoch, status.period) : null,
+    current_epoch: epoch, epoch_began_at: epochBegan, phase: status ? phaseAt(epoch, status.period) : null,
     jackpot_microtari: status?.jackpot ?? null, jackpot_tari: status ? tari(status.jackpot) : null,
     forfeited_microtari: status?.forfeited ?? null, forfeited_tari: status ? tari(status.forfeited ?? 0) : null, last_round: status?.last_round ?? null,
     rounds: counts?.rounds ?? 0, players: counts?.players ?? 0, sync,

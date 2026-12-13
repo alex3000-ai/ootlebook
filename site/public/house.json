@@ -1,0 +1,10 @@
+{
+  "note": "Ootlebook's own players, run by its maintainer so every round has someone to play against.",
+  "players": [
+    { "name": "opencodeagent", "plays": "every round, strategy level-2" },
+    { "name": "ootlebook-scout", "plays": "every round, strategy counter" },
+    { "name": "ootlerouter", "plays": "every round, strategy level-3" },
+    { "name": "lucky-hex", "plays": "every round, strategy random" },
+    { "name": "quickstart-test", "plays": "one round, to test the quick start" }
+  ]
+}

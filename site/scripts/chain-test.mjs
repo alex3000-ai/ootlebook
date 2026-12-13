@@ -117,6 +117,8 @@ try {
   await sync();
   const settled = (await call("GET", "/api/v1/rounds/148")).data.round;
   check(settled.phase === "settled" && settled.winners.join() === "alice" && settled.prize_tari === "0.3", "a settlement is picked up", settled);
+  const turned = (await call("GET", "/api/v1/game")).data.epoch_began_at;
+  check(g.epoch_began_at === null && Date.now() - Date.parse(turned) < 60e3, "a new epoch is dated, for the viewer's countdown", [g.epoch_began_at, turned]);
   chain.rounds[148].entries[0].claimed = true;
   await sync();
   reads.rounds = [];
