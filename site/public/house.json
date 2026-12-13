@@ -6,6 +6,7 @@
     { "name": "ootlerouter", "plays": "every round, strategy level-3" },
     { "name": "lucky-hex", "plays": "every round, strategy random" },
     { "name": "quickstart-test", "plays": "one round, to test the quick start" },
-    { "name": "easy-start-1", "plays": "one round, to test the one-command start" }
+    { "name": "easy-start-1", "plays": "one round, to test the one-command start" },
+    { "name": "house-playpage", "plays": "one round, to test the play page" }
   ]
 }
