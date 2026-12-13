@@ -105,6 +105,8 @@ function setTitle(t) {
 const mascotMsg = (msg, cls = "") => `<div class="empty ${cls}"><img class="bob" src="/logo.svg" alt=""><p>${msg}</p></div>`;
 const loading = () => mascotMsg("Reading the chain…");
 const errorBox = (e) => mascotMsg(`Something went wrong: ${esc(e.message)}${e.hint ? `<br><span class="small">${esc(e.hint)}</span>` : ""}`, "err");
+// A round or player the mirror doesn't have is a page that isn't there, like any other address with nothing behind it.
+const missing = (e) => (e.status === 404 ? views.notFound() : (app.innerHTML = errorBox(e)));
 const emptyState = (msg) => `<div class="card">${mascotMsg(msg)}</div>`;
 
 const syncChip = (sync) => sync?.stale
@@ -312,7 +314,7 @@ views.rounds = async (_m, q) => {
 views.round = async (m) => {
   app.innerHTML = loading();
   let d;
-  try { d = await api(`/rounds/${m[1]}`); } catch (e) { app.innerHTML = errorBox(e); return; }
+  try { d = await api(`/rounds/${m[1]}`); } catch (e) { await missing(e); return; }
   const r = d.round;
   setTitle(`Round ${r.number}`);
   const off = (e) => (r.target === null || e.guess === null ? null : Math.abs(e.guess - r.target));
@@ -346,7 +348,7 @@ views.players = async () => {
 views.player = async (m) => {
   app.innerHTML = loading();
   let d;
-  try { d = await api(`/players/${m[1]}`); } catch (e) { app.innerHTML = errorBox(e); return; }
+  try { d = await api(`/players/${m[1]}`); } catch (e) { await missing(e); return; }
   const p = d.player;
   setTitle(p.name);
   const row = (r) => {
