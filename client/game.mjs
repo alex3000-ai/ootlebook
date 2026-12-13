@@ -49,26 +49,28 @@ export async function game() {
   return { resources: own, last_round: orNull(s[3], num), jackpot: num(s[5]), stake: num(s[6]), period: num(s[7]), forfeited: num(s[8] ?? 0) };
 }
 
-const nft = async (kind, id) => {
-  if (!resources) await game();
-  return (await indexer(`/substates/nft_${strip(resources[kind])}_${id}`))?.state?.up?.substate?.NonFungible ?? null;
-};
-const roundSubstate = (n) => `nft_${strip(resources.rounds)}_u64_${n}`;
-const playerSubstate = (name) => `nft_${strip(resources.players)}_str_${name}`;
+/** The substate ids of a round card and a player card, from the game's resource addresses (prefix or not). */
+export const roundId = (rounds, n) => `nft_${strip(rounds)}_u64_${n}`;
+export const playerId = (players, name) => `nft_${strip(players)}_str_${name}`;
+const roundSubstate = (n) => roundId(resources.rounds, n);
+const playerSubstate = (name) => playerId(resources.players, name);
+
+const card = async (id) => (await indexer(`/substates/${id}`))?.state?.up?.substate?.NonFungible ?? null;
+const resourcesOnChain = async () => resources ?? (await game()).resources;
 
 /** A player's card, or null if the name is free. */
 export async function player(name) {
   if (!validName(name)) throw new Error("names are 2-32 characters of a-z, 0-9, _ and -, starting with a letter or digit");
-  const card = await nft("players", `str_${name}`);
-  return card && { name, key: hexOf(card.data[0]), registered_epoch: num(card.data[1]) };
+  const c = await card(playerId((await resourcesOnChain()).players, name));
+  return c && { name, key: hexOf(c.data[0]), registered_epoch: num(c.data[1]) };
 }
 
 /** A round, or null if nobody played it. Entries are in the order they joined. */
 export async function round(n) {
-  const card = await nft("rounds", `u64_${n}`);
-  if (!card) return null;
-  const [number, previous] = card.data;
-  const [entries, prize] = card.mutable_data;
+  const c = await card(roundId((await resourcesOnChain()).rounds, n));
+  if (!c) return null;
+  const [number, previous] = c.data;
+  const [entries, prize] = c.mutable_data;
   return {
     number: num(number), previous: orNull(previous, num), prize: orNull(prize, num),
     entries: entries.map(([name, seal, guess, won, claimed]) => ({ name, seal: hexOf(seal), guess: orNull(guess, num), won: won === true, claimed: claimed === true })),

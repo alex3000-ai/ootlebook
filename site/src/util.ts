@@ -114,4 +114,3 @@ export function tari(microtari: number): string {
 }
 
 /** CBOR bytes (or a tagged byte string) as the indexer renders it, as hex. */
-export const cborHex = (v: any): string | null => (v?.["@cbor"] === "bytes" ? v.hex : v?.["@cbor"] === "tag" ? cborHex(v.value) : null);

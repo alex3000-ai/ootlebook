@@ -3,10 +3,12 @@
 // read, the site keeps the last copy and says how old it is.
 
 import DEPLOYMENT from "../../deployments/esmeralda.json";
-import { cborHex, Ctx, Env, getState, HttpError, indexerReader, iso, json, now, requireSyncToken, Route, setState, syncHealth, tari } from "./util";
+import { Ctx, Env, getState, HttpError, indexerReader, iso, json, now, requireSyncToken, Route, setState, syncHealth, tari } from "./util";
+// @ts-expect-error plain JavaScript shared with the client and the /play page: the game's reading rules
+import * as R from "../../client/game.mjs";
 
 const hubOf = (env: Env) => env.OOTLEBOOK_COMPONENT || DEPLOYMENT.component;
-const hex = (v: unknown) => cborHex(v) ?? (() => { throw new Error("expected CBOR bytes"); })();
+const hex = (v: unknown): string => R.hexOf(v) ?? (() => { throw new Error("expected CBOR bytes"); })();
 const num = (v: any) => {
   const n = Number(v?.["@cbor"] === "tag" ? v.value : v);
   if (!Number.isSafeInteger(n) || n < 0) throw new Error("expected a non-negative integer");
@@ -14,7 +16,6 @@ const num = (v: any) => {
 };
 // The chain leaves trailing empty fields out, so a missing one is none.
 const opt = (v: unknown) => (v === null || v === undefined ? null : num(v));
-const validName = (n: unknown): n is string => typeof n === "string" && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(n);
 
 interface Entry { name: string; seal: string; guess: number | null; won: boolean; claimed: boolean }
 
@@ -22,7 +23,7 @@ function roundRow(env: Env, nft: any, t: number): [D1PreparedStatement, Entry[]]
   const [number, previous] = nft.data as any[];
   const [rawEntries, prize] = nft.mutable_data as any[];
   const entries: Entry[] = (rawEntries as any[]).map(([name, seal, guess, won, claimed]) => {
-    if (!validName(name)) throw new Error("a round names an invalid player");
+    if (!R.validName(name)) throw new Error("a round names an invalid player");
     return { name, seal: hex(seal), guess: opt(guess), won: won === true, claimed: claimed === true };
   });
   const final = prize !== null && prize !== undefined && entries.every((e) => !e.won || e.claimed);
@@ -71,7 +72,7 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
     const seen = new Set<string>();
     let read = 0, pending = false;
     const readRound = async (n: number) => {
-      const nft = (await ix.get(`/substates/nft_${res.rounds}_u64_${n}`))?.state?.up?.substate?.NonFungible;
+      const nft = (await ix.get(`/substates/${R.roundId(res.rounds, n)}`))?.state?.up?.substate?.NonFungible;
       if (!nft) return null;
       const [stmt, entries] = roundRow(env, nft, t);
       stmts.push(stmt);
@@ -97,7 +98,7 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
     }
     for (const name of [...seen].filter((n) => !players.has(n))) {
       if (ix.left <= 0) { pending = true; break; }
-      const card = (await ix.get(`/substates/nft_${res.players}_str_${name}`))?.state?.up?.substate?.NonFungible;
+      const card = (await ix.get(`/substates/${R.playerId(res.players, name)}`))?.state?.up?.substate?.NonFungible;
       if (!card) continue;
       stmts.push(env.DB.prepare("INSERT INTO players (name, key, registered_epoch, synced_at) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO NOTHING")
         .bind(name, hex(card.data[0]), num(card.data[1]), t));
@@ -146,14 +147,13 @@ async function chainSync(env: Env) {
 /** Where the game is at `epoch`: round r takes guesses while epoch / period is r, reveals while it is r + 1. */
 function phaseAt(epoch: number | null, period: number) {
   if (epoch === null) return null;
-  const guessing = Math.floor(epoch / period);
-  return { guessing, revealing: guessing - 1, ends_epoch: (guessing + 1) * period };
+  const { guessing, revealing, ends } = R.phaseAt(epoch, period);
+  return { guessing, revealing, ends_epoch: ends };
 }
 
 const stats = (entries: Entry[]) => {
   const guesses = entries.map((e) => e.guess).filter((g): g is number => g !== null);
-  const sum = guesses.reduce((a, b) => a + b, 0);
-  return guesses.length ? { revealed: guesses.length, average: sum / guesses.length, target: (2 * sum) / (3 * guesses.length) } : { revealed: 0, average: null, target: null };
+  return guesses.length ? { revealed: guesses.length, average: guesses.reduce((a, b) => a + b, 0) / guesses.length, target: R.target({ entries }) as number } : { revealed: 0, average: null, target: null };
 };
 
 function roundOut(r: Record<string, any>, epoch: number | null, st: Status | null, res: Resources) {
@@ -170,7 +170,7 @@ function roundOut(r: Record<string, any>, epoch: number | null, st: Status | nul
     prize_microtari: r.prize_microtari, prize_tari: r.prize_microtari === null ? null : tari(r.prize_microtari),
     winners: entries.filter((e) => e.won).map((e) => e.name),
     entries: entries.map((e) => ({ name: e.name, guess: e.guess, won: e.won, claimed: e.claimed, ...(e.guess === null ? { seal: e.seal } : {}) })),
-    chain: `nft_${res.rounds.replace("resource_", "")}_u64_${r.number}`,
+    chain: R.roundId(res.rounds, r.number),
     synced_at: iso(r.synced_at),
   };
 }
@@ -250,7 +250,7 @@ async function getPlayer(ctx: Ctx) {
   const rows = (await ctx.env.DB.prepare("SELECT r.* FROM rounds r, json_each(r.entries) e WHERE json_extract(e.value, '$.name') = ? ORDER BY r.number DESC").bind(name).all<Record<string, any>>()).results;
   const rec = records(rows, status?.stake ?? 0).get(name) ?? blank(name);
   return json({
-    player: { ...recordOut(rec), key: card.key, registered_epoch: card.registered_epoch, chain: `nft_${resources.players.replace("resource_", "")}_str_${name}` },
+    player: { ...recordOut(rec), key: card.key, registered_epoch: card.registered_epoch, chain: R.playerId(resources.players, name) },
     rounds: rows.slice(0, 50).map((r) => roundOut(r, epoch, status, resources)),
     sync,
   });
