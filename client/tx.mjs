@@ -92,6 +92,18 @@ export function rejection(result) {
   return (typeof inner === "string" ? inner : inner?.message ?? JSON.stringify(reason)).slice(0, 400);
 }
 
+/** What a refusal means and what to do about it, for the few the game causes in practice; null for any other.
+ *  `account` is the paying account's component: a new one has nothing on the chain until it is funded. */
+export function explain(reason, account) {
+  const topUp = "claim from the faucet (node faucet.mjs claim --account A --live) or move stealth funds in (node cli.mjs reveal-funds --account A <µT> --live)";
+  const short = /insufficient revealed funds\. Required: (\d+), Available: (\d+)/.exec(reason);
+  if (short) return `not enough revealed tTARI: this needs ${short[1]} µT and the account has ${short[2]} µT. Either ${topUp}`;
+  if (account && reason.includes(`Substate ${account} does not exist`)) return `not enough revealed tTARI: this account holds nothing on the chain yet. Either ${topUp}`;
+  const closed = /round (\d+) is not taking (guesses|reveals)/.exec(reason);
+  if (closed) return `round ${closed[1]} is closed to ${closed[2]}: it has ended or hasn't started. Run status to see which round takes guesses and which takes reveals now`;
+  return null;
+}
+
 /** The max_fee to send for a dry run's fee: dry runs have come in up to ~12% under what the network then charged. */
 export const feeWithMargin = (fee) => Math.ceil(fee * 1.25) + 500;
 
@@ -116,11 +128,11 @@ export async function submitInstructions(rpc, { feeAccount, feeInstructions = (m
     detect_inputs_use_unversioned: true,
     lock_ids: [],
   });
-  const dry = await rpc("transactions.submit_dry_run", req(ceiling, true));
+  const dry = await rpc("transactions.submit_dry_run", req(ceiling, true)).catch((e) => { throw new Error(explain(e.message, feeAccount) ?? e.message); });
   // A dry run "succeeds" even when the transaction would fail: the outcome is then Reject, or
   // AcceptFeeRejectRest (the network takes the fee and rejects the rest). Treat both as a rejection.
   const failure = rejection(dry);
-  if (failure) throw new Error(`dry run rejected: ${failure}`);
+  if (failure) throw new Error(explain(failure, feeAccount) ?? `dry run rejected: ${failure}`);
   const fee = Number(dry.required_fees ?? ceiling);
   // A dry run is accepted even when its fee is above the ceiling it ran with; the real transaction would then fail.
   const maxFee = feeWithMargin(fee);
@@ -128,7 +140,7 @@ export async function submitInstructions(rpc, { feeAccount, feeInstructions = (m
   if (!live) return { dry_run: true, required_fee: fee };
   const sent = await rpc("transactions.submit", req(maxFee, false));
   const result = await rpc("transactions.wait_result", { transaction_id: sent.transaction_id, timeout_secs: 240 });
-  if (result.status !== "Accepted") throw new Error(`transaction ${sent.transaction_id}: ${result.status} ${JSON.stringify(result).slice(0, 600)}`);
+  if (result.status !== "Accepted") throw new Error(explain(rejection(result) ?? "", feeAccount) ?? `transaction ${sent.transaction_id}: ${result.status} ${JSON.stringify(result).slice(0, 600)}`);
   return { transaction_id: sent.transaction_id, fee: result.final_fee, result };
 }
 
@@ -141,7 +153,11 @@ export async function submitInstructions(rpc, { feeAccount, feeInstructions = (m
  */
 export function walletd() {
   const url = process.env.WALLETD_URL || "http://127.0.0.1:5100/json_rpc";
-  let token = process.env.WALLETD_TOKEN ?? (process.env.WALLETD_TOKEN_FILE ? readFileSync(process.env.WALLETD_TOKEN_FILE, "utf8").trim() : undefined);
+  const file = process.env.WALLETD_TOKEN_FILE;
+  let token = process.env.WALLETD_TOKEN;
+  if (token === undefined && file) {
+    try { token = readFileSync(file, "utf8").trim(); } catch { throw new Error(`can't read the walletd token file ${file}: check WALLETD_TOKEN_FILE`); }
+  }
   let id = 0;
   const rpc = async (method, params) => {
     if (!token && method !== "auth.request") token = (await rpc("auth.request", { permissions: ["Admin"], duration: null, credentials: "None" })).token;
@@ -149,8 +165,9 @@ export function walletd() {
       method: "POST",
       headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),
-    });
-    const body = await res.json();
+    }).catch(() => { throw new Error(`can't reach walletd at ${url}: start it, or set WALLETD_URL to where it runs`); });
+    const body = await res.json().catch(() => { throw new Error(`${url} isn't answering as walletd does (HTTP ${res.status}): WALLETD_URL should end in /json_rpc`); });
+    if (body.error && /access denied|bearer token/i.test(body.error.message)) throw new Error("walletd refused the token: check WALLETD_TOKEN or WALLETD_TOKEN_FILE");
     if (body.error) throw new Error(`${method}: ${body.error.message}`);
     return body.result;
   };
@@ -160,7 +177,10 @@ export function walletd() {
 /** A walletd account's component, public key and key index (the index seals its transactions). */
 export async function accountInfo(rpc, name) {
   // accounts.get, not accounts.list: an API key scoped to this one account may read it but not list the others.
-  const a = await rpc("accounts.get", { name_or_address: { Name: name } });
+  const a = await rpc("accounts.get", { name_or_address: { Name: name } }).catch((e) => {
+    if (!/not found/i.test(e.message)) throw e;
+    throw Object.assign(new Error(`walletd has no account named "${name}": pass --account <one of yours> (node cli.mjs balance lists them) or create it first`), { noAccount: true });
+  });
   const index = a.account.owner_key_id?.Derived?.index;
   if (index === undefined) throw new Error(`account "${name}" has no derived key index`);
   return { component: a.account.component_address, key: a.account.owner_public_key, index };
@@ -245,6 +265,9 @@ export function usage(scriptUrl, cmd) {
   console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(cmd ? 1 : 0);
 }
+
+/** Runs a command line's main: a failure prints one line and exits 1, never a stack trace. */
+export const run = (main) => main().catch((e) => { console.error(`error: ${e.message}`); process.exit(1); });
 
 /** Prints a write's outcome: the dry run's fee, or the transaction. */
 export const report = (r, what) => console.log(r.dry_run ? `Dry run accepted (${what}): fee ${r.required_fee} µT. Add --live to send.` : `${what}: ${r.transaction_id} (fee ${r.fee} µT)`);

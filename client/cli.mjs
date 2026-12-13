@@ -11,14 +11,17 @@
 //   round [<n>] ; rounds [--limit 10]       a round's players, guesses and winners (default: the latest) ; recent rounds
 //   player <name>                           a player's card
 //   register --account A <name>             claim a name for this account's key (a small fee, ~4,500 µT)
+//   start --name N [--account A]            everything in one go, skipping what's done: create A in walletd if it's missing,
+//                                           claim from the faucet if A can't pay for a guess, register N, then play every
+//                                           round like play, below
 //   guess --account A --name N <0-100>      seal a guess in the round taking guesses; its salt goes to ~/.ootlebook/seals
 //   reveal --account A --name N [<round>]   open a saved guess while its round takes reveals (default: the one now)
 //   settle --account A <round>              pick a finished round's winners (anyone may)
 //   claim --account A --name N <round>      take your prize, settling the round first if nobody has
-//   play --account A --name N --strategy S [--every 300]   (checks about every 300 s, randomised)
+//   play --account A --name N [--strategy S] [--every 300]   (checks about every 300 s, randomised)
 //        play every round until stopped: reveal saved guesses, settle and claim, seal the next guess.
-//        S: random, level-K (50 × (2/3)^K: level-1 guesses 33) or counter (the best reply to every other player's
-//        latest revealed guess)
+//        S: counter (the default: the best reply to every other player's latest revealed guess), random or
+//        level-K (50 × (2/3)^K: level-1 guesses 33)
 //
 // Environment: WALLETD_URL (default http://127.0.0.1:5100/json_rpc), WALLETD_TOKEN or WALLETD_TOKEN_FILE,
 // OOTLEBOOK_NETWORK (esmeralda or mainnet: which ../deployments/<network>.json to play), OOTLE_INDEXER,
@@ -27,7 +30,8 @@
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import * as R from "./rounds.mjs";
-import { accountInfo, balances, parseArgs, report, revealFunds, submitInstructions, usage, walletd } from "./tx.mjs";
+import { claim, faucetAddress, faucetState, hasClaimed } from "./faucet.mjs";
+import { accountInfo, balances, parseArgs, report, revealFunds, run, submitInstructions, usage, walletd } from "./tx.mjs";
 
 const fail = (message) => { throw new Error(message); };
 const need = (cond, message) => cond || fail(message);
@@ -41,11 +45,12 @@ async function main(argv) {
   const { hub, indexer } = R.deployment();
   let rpc, acct;
   const account = flags.account || "agent";
+  const ceiling = Number(flags["max-fee"] ?? 15_000);
   const me = async () => (acct ??= await accountInfo((rpc ??= walletd()), account));
 
   async function send(what, { instructions, inputs }) {
     const a = await me();
-    const r = await submitInstructions(rpc, { feeAccount: a.component, signerIndex: a.index, instructions, inputs, indexer, live, ceiling: Number(flags["max-fee"] ?? 15_000) });
+    const r = await submitInstructions(rpc, { feeAccount: a.component, signerIndex: a.index, instructions, inputs, indexer, live, ceiling });
     report(r, what);
     return r;
   }
@@ -56,6 +61,8 @@ async function main(argv) {
     need(p.key === (await me()).key, `"${name}" belongs to another key (${p.key.slice(0, 12)}…)`);
     return name;
   }
+
+  const pickGuess = () => strategy(flags.strategy ?? "counter");
 
   switch (cmd) {
     case "balance": {
@@ -102,7 +109,7 @@ async function main(argv) {
     }
     case "register": {
       const name = need(R.validName(args[0]) && args[0], "register <name>: 2-32 characters of a-z, 0-9, _ and -");
-      need(!(await R.player(name)), `"${name}" is taken`);
+      need(!(await R.player(name)), `"${name}" is taken by another player: pick another name`);
       await send(`register ${name}`, R.calls.register((await me()).component, name));
       break;
     }
@@ -129,6 +136,7 @@ async function main(argv) {
       break;
     }
     case "settle":
+      await R.game(); // loads the resources the round's substate id is built from
       await send(`settle round ${args[0]}`, R.calls.settle(roundArg(args[0])));
       break;
     case "claim": {
@@ -140,21 +148,54 @@ async function main(argv) {
       await send(`claim round ${n}`, R.calls.claim((await me()).component, { round: n, name, settle: r.prize === null }));
       break;
     }
-    case "play": {
-      const name = await playing();
-      const pick = strategy(need(flags.strategy, "--strategy random|level-K|counter is required"));
-      const log = (line) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${line}`);
-      for (;;) {
-        await playRound(name, pick, (what, call) => send(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${what}`, call), log).catch((e) => log(`error: ${e.message}`));
-        if (flags.once) break;
-        // Randomised, so players started together don't all open a round at once: the second guess to land on a round
-        // that didn't exist when it was built is refused (and pays its fee).
-        await new Promise((ok) => setTimeout(ok, 1000 * Number(flags.every ?? 300) * (0.5 + Math.random())));
-      }
+    case "play":
+      await play(await playing(), pickGuess());
       break;
-    }
+    case "start":
+      await start(need(R.validName(flags.name) && flags.name, "start --name <your player name> is required: 2-32 characters of a-z, 0-9, _ and -"));
+      break;
     default:
       usage(import.meta.url, cmd);
+  }
+
+  /** Claim, register, play: each skipped when it isn't needed, and checked before anything is spent. A missing walletd
+   *  account is created first (local, free). A dry run stops after the first write it would make, since the steps
+   *  after it depend on that one. */
+  async function start(name) {
+    const pick = pickGuess();
+    const missing = await me().then(() => false, (e) => { if (e.noAccount) return true; throw e; });
+    if (missing && !live) return console.log(`start ${name}: walletd has no account "${account}". With --live it creates it (local, free), then claims from the faucet, registers ${name} and plays every round`);
+    if (missing) {
+      await rpc("accounts.create", { account_name: account });
+      console.log(`created the walletd account "${account}"`);
+    }
+    const { key, component } = await me();
+    const needed = (await R.game()).stake + ceiling;
+    const { revealed } = await balances(rpc, account);
+    const poor = revealed < needed;
+    const steps = startSteps({ revealed, needed, key, owner: await R.player(name), claimed: poor && (await hasClaimed(await faucetState(faucetAddress()), key)) });
+    console.log(`start ${name} on ${account}: ${[steps.claim && "claim from the faucet", steps.register && `register ${name}`, "play every round"].filter(Boolean).join(", then ")}${live ? "" : " (a dry run: add --live to do it)"}`);
+    if (steps.claim) {
+      report(await claim(rpc, faucetAddress(), account, { live, ceiling }), `claim from the faucet for ${account}`);
+      if (!live) return;
+    }
+    if (steps.register) {
+      await send(`register ${name}`, R.calls.register(component, name));
+      if (!live) return;
+    }
+    await play(name, pick);
+  }
+
+  /** Plays every round until stopped: one pass for a dry run or --once. */
+  async function play(name, pick) {
+    const log = (line) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${line}`);
+    for (;;) {
+      await playRound(name, pick, (what, call) => send(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${what}`, call), log).catch((e) => log(`error: ${e.message}`));
+      if (flags.once || !live) return;
+      // Randomised, so players started together don't all open a round at once: the second guess to land on a round
+      // that didn't exist when it was built is refused (and pays its fee).
+      await new Promise((ok) => setTimeout(ok, 1000 * Number(flags.every ?? 300) * (0.5 + Math.random())));
+    }
   }
 
   /** One pass: open the guess whose round takes reveals (first: it can't wait), settle and claim finished rounds,
@@ -187,6 +228,15 @@ async function main(argv) {
   }
 }
 
+/** What `start` does first. Claim when the account can't pay for a guess (`needed` µT revealed) and its key hasn't claimed;
+ *  register unless the name is already this key's. Refuses, before anything is spent, a name another key owns and an
+ *  account that can't pay and can't claim. */
+export function startSteps({ revealed, needed, claimed, owner, key }) {
+  if (owner && owner.key !== key) throw new Error(`"${owner.name}" is taken by another player: pick another name with --name`);
+  if (revealed < needed && claimed) throw new Error(`not enough revealed tTARI: the account has ${revealed} µT and a guess needs ${needed} µT, and its key already claimed from the faucet. Move stealth funds in with reveal-funds, or ask another player for tTARI`);
+  return { claim: revealed < needed, register: !owner };
+}
+
 /** How a player picks its guess. level-K assumes everyone else reasons K - 1 steps deep from a start of 50. */
 function strategy(spec) {
   if (spec === "random") return async () => Math.floor(Math.random() * (R.MAX_GUESS + 1));
@@ -211,5 +261,5 @@ function showRound(r, now) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv.slice(2)).catch((e) => { console.error(`error: ${e.message}`); process.exit(1); });
+  await run(() => main(process.argv.slice(2)));
 }

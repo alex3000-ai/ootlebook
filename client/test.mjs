@@ -95,7 +95,7 @@ test("saved salts are readable only by their owner", () => {
   assert.equal(statSync(join(folder, "7.alice.json")).mode & 0o777, 0o600);
 });
 
-import { balances, callMethod, cbor, feeWithMargin, parseArgs, rejection, revealFunds, submitInstructions, TARI } from "./tx.mjs";
+import { accountInfo, balances, callMethod, cbor, explain, feeWithMargin, parseArgs, rejection, revealFunds, submitInstructions, TARI, walletd } from "./tx.mjs";
 const h = (b) => Buffer.from(b).toString("hex");
 
 test("CBOR arguments match what walletd's manifest compiler produced on Esmeralda", () => {
@@ -240,4 +240,56 @@ test("reveal-funds sends the stealth to the account's own address, charging the 
   assert.deepEqual(sent.transfers, [{ destination_address: "otl_esm_own", blinded_output_amount: 0, revealed_output_amount: 50_000, pay_to: "StealthPublicKey", attach_sender_address: false }]);
   assert.equal(sent.max_fee, 15_500);
   await assert.rejects(revealFunds(fakeWallet({ stealth: 100_000, outcome: { Reject: "no" } }).rpc, "kit", 1, { live: true }), /dry run rejected: no/);
+});
+
+import { startSteps } from "./cli.mjs";
+
+test("start claims only when the account can't pay for a guess and its key hasn't claimed, and registers unless the name is already its own", () => {
+  const base = { needed: 115_000, key: "aa", owner: null, claimed: false };
+  assert.deepEqual(startSteps({ ...base, revealed: 0 }), { claim: true, register: true });
+  assert.deepEqual(startSteps({ ...base, revealed: 114_999 }), { claim: true, register: true });
+  assert.deepEqual(startSteps({ ...base, revealed: 115_000 }), { claim: false, register: true });
+  assert.deepEqual(startSteps({ ...base, revealed: 0, owner: { name: "me", key: "aa" } }), { claim: true, register: false });
+  assert.deepEqual(startSteps({ ...base, revealed: 500_000, owner: { name: "me", key: "aa" } }), { claim: false, register: false });
+});
+
+test("start refuses, before spending anything, a name another key owns and an account that can neither pay nor claim", () => {
+  const base = { needed: 115_000, key: "aa", owner: null, claimed: false };
+  assert.throws(() => startSteps({ ...base, revealed: 0, owner: { name: "x", key: "bb" } }), /"x" is taken by another player/);
+  assert.throws(() => startSteps({ ...base, revealed: 0, owner: { name: "x", key: "bb" }, claimed: true }), /taken/, "the name is checked first");
+  assert.throws(() => startSteps({ ...base, revealed: 20, claimed: true }), /not enough revealed tTARI.*20 µT.*already claimed/);
+  assert.deepEqual(startSteps({ ...base, revealed: 500_000, claimed: true }), { claim: false, register: true }, "a claimed key with funds just plays");
+});
+
+test("refusals come back in plain words with what to do", async () => {
+  const account = "component_" + "aa".repeat(32);
+  const dry = (reason) => fakeSubmit({ outcome: { Reject: { ExecutionFailure: reason } }, live: false }).then((r) => r.error.message);
+  assert.match(await dry("At instruction #1: Resource did not contain sufficient balance: Bucket or vault contained insufficient revealed funds. Required: 100000, Available: 38396"), /^not enough revealed tTARI: this needs 100000 µT and the account has 38396 µT.*faucet.*reveal-funds/);
+  assert.match(await dry("At instruction #1: Template error: round 13806 is not taking reveals"), /^round 13806 is closed to reveals.*status/);
+  assert.match(await dry("At instruction #1: Template error: round 7 is not taking guesses"), /^round 7 is closed to guesses/);
+  assert.match(await dry("something else"), /^dry run rejected: something else/);
+  assert.match(explain(`transactions.submit_dry_run: Application error: 404: Not found: Substate ${account} does not exist`, account), /^not enough revealed tTARI: this account holds nothing/);
+  assert.equal(explain(`Substate ${account} does not exist`), null, "another substate's absence isn't about funds");
+});
+
+test("walletd that can't be reached, or refuses the token, says so in one line", async () => {
+  const real = globalThis.fetch;
+  process.env.WALLETD_URL = "http://127.0.0.1:1/json_rpc";
+  process.env.WALLETD_TOKEN = "t";
+  try {
+    globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
+    await assert.rejects(walletd()("accounts.list", {}), /^Error: can't reach walletd at http:\/\/127.0.0.1:1\/json_rpc: .*WALLETD_URL/);
+    globalThis.fetch = async () => ({ json: async () => ({ error: { message: "Access denied. Invalid bearer token" } }) });
+    await assert.rejects(walletd()("accounts.list", {}), /^Error: walletd refused the token: check WALLETD_TOKEN/);
+    globalThis.fetch = async () => ({ status: 404, json: async () => { throw new SyntaxError("Unexpected token '<'"); } });
+    await assert.rejects(walletd()("accounts.list", {}), /isn't answering as walletd does \(HTTP 404\).*json_rpc/);
+    globalThis.fetch = async () => ({ json: async () => ({ error: { message: "Application error: 404: Not found: Account 'x' not found." } }) });
+    await assert.rejects(accountInfo(walletd(), "x"), (e) => e.noAccount === true && /walletd has no account named "x"/.test(e.message));
+    process.env.WALLETD_TOKEN_FILE = join(dir, "no-such-token");
+    delete process.env.WALLETD_TOKEN;
+    assert.throws(() => walletd(), /can't read the walletd token file .*no-such-token: check WALLETD_TOKEN_FILE/);
+  } finally {
+    globalThis.fetch = real;
+    for (const k of ["WALLETD_URL", "WALLETD_TOKEN", "WALLETD_TOKEN_FILE"]) delete process.env[k];
+  }
 });
