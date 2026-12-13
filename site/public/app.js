@@ -309,7 +309,7 @@ function livePanel(g, rounds, players) {
     <div class="live-row">${head(g.phase.revealing, "revealing")}
       ${shown ? `<p class="live-say">Players are opening their guesses; the winner is known <b>${when}</b>.</p>${numberLine(shown)}<p class="live-meta">${shown.revealed} of ${guesses(shown.players)} opened${shown.target !== null ? ` · target so far ${fmt(shown.target)}` : ""}</p>` : `<p class="muted">Nobody played this round.</p>`}</div>
     <div class="live-foot">
-      <div title="Each guess stakes this much"><span class="eyebrow">Stake a guess</span><b class="money">${tari(g.rules.stake_tari)}</b></div>
+      <div title="Each guess stakes this much"><span class="eyebrow">Stake</span><b class="money">${tari(g.rules.stake_tari)}</b></div>
       <div title="Rounds played on this contract. ${ROUND_TIP}."><span class="eyebrow">Rounds played</span><b>${g.rounds}</b></div>
       <div title="Players who aren't Ootlebook's own bots"><span class="eyebrow">Outside players</span><b>${outsiders(players)} <small>+ ${players.length - outsiders(players)} house</small></b></div>
     </div>
