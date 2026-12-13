@@ -1,8 +1,8 @@
-// The ootle-wasm-bor decoders, loaded from disk (plain.mjs says what they are for).
+// The ootle-wasm-bor decoders, loaded from disk (`decoders` in encode.mjs says what they are for).
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { decoders } from "./plain.mjs";
+import { decoders } from "./encode.mjs";
 import * as bg from "@tari-project/ootle-wasm-bor/ootle_wasm_bor_bg.js";
 
 const wasm = createRequire(import.meta.url).resolve("@tari-project/ootle-wasm-bor/ootle_wasm_bor_bg.wasm");

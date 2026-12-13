@@ -1,4 +1,5 @@
-// The pure half of the client: CBOR arguments, instruction builders, the unsigned transaction and what a refusal means.
+// The pure half of the client: the CBOR the chain speaks, both ways. Arguments, instruction builders, the unsigned
+// transaction and what a refusal means; and the decoders for what an indexer sends back.
 // No Node APIs, so a browser runs it too (the /play page). tx.mjs re-exports it and adds the walletd connection.
 
 export const TARI = "resource_" + "01".repeat(32);
@@ -97,6 +98,22 @@ export function explain(reason, account) {
   if (closed) return `round ${closed[1]} is closed to ${closed[2]}: it has ended or hasn't started. Run status to see which round takes guesses and which takes reveals now`;
   return null;
 }
+
+// Indexers from Tari Ootle v0.48 send substate values, events and UTXOs as base64 CBOR; older ones send JSON. Tari's own
+// decoder (`bg`: the ootle-wasm-bor module, loaded however the caller can) turns the CBOR back into exactly that JSON,
+// so every reader accepts both.
+const plain = (v, decode) => (typeof v === "string" ? JSON.parse(decode(v)) : v);
+
+export const decoders = (bg) => ({
+  /** An indexer response body with its substate value and events as JSON. */
+  plainBody(body) {
+    const up = body?.state?.up;
+    if (up) up.substate = plain(up.substate, bg.decodeSubstateValue);
+    if (Array.isArray(body?.events)) body.events = body.events.map(([id, e]) => [id, plain(e, bg.decodeEvent)]);
+    return body;
+  },
+  plainUtxo: (v) => plain(v, bg.decodeUtxo),
+});
 
 /** The max_fee to send for a dry run's fee: dry runs have come in up to ~12% under what the network then charged. */
 export const feeWithMargin = (fee) => Math.ceil(fee * 1.25) + 500;

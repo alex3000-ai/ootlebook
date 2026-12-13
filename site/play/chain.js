@@ -6,9 +6,8 @@ import { SecretKeyWallet } from "@tari-project/ootle-secret-key-wallet";
 import { generateKeypair } from "@tari-project/ootle-wasm";
 import * as bor from "@tari-project/ootle-wasm-bor";
 import deployment from "../../deployments/esmeralda.json" with { type: "json" };
-import { callMethod, cbor, feeWithMargin, hex, rejection, unhex, unsigned } from "../../client/encode.mjs";
+import { TARI, callMethod, cbor, decoders, feeWithMargin, hex, rejection, unhex, unsigned } from "../../client/encode.mjs";
 import * as R from "../../client/game.mjs";
-import { decoders } from "../../client/plain.mjs";
 
 export { R };
 export const dep = { ...deployment, hub: deployment.component };
@@ -17,7 +16,6 @@ R.setup({ deployment: () => dep, ...decoders(bor) });
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const w = (id) => ({ id, write: true });
-const TARI_RESOURCE = "resource_" + "01".repeat(32);
 
 /** Throws unless the indexer is Esmeralda's: this page never signs for another network. */
 export async function checkNetwork() {
@@ -113,7 +111,7 @@ export async function claimCoins(wallet, options) {
   const done = await send(wallet, {
     feeInstructions: (maxFee) => R.claimFeeInstructions(faucet, { component: null, key, exists: false }, maxFee),
     instructions: [],
-    inputs: [w(faucet), w(vaultOf(s[0])), w(`resource_${f.receipts}`), TARI_RESOURCE],
+    inputs: [w(faucet), w(vaultOf(s[0])), w(`resource_${f.receipts}`), TARI],
   }, options);
   const account = done.events.find((e) => e.topic === "std.component.created" && e.substate_id !== faucet)?.substate_id;
   if (!account) throw new Error("the claim went through but no account appeared: ask for help with transaction " + done.id);

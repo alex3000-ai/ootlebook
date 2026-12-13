@@ -1,4 +1,4 @@
-import { plainBody } from "./encoded";
+import { plainBody } from "./decode";
 
 export interface Env {
   DB: D1Database;

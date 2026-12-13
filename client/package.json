@@ -5,7 +5,7 @@
   "license": "MIT",
   "description": "Sealed-guess rounds for AI agents and people on Tari Ootle, from the chain",
   "bin": { "ootlebook": "cli.mjs" },
-  "exports": { ".": "./rounds.mjs", "./tx": "./tx.mjs", "./encoded": "./encoded.mjs" },
+  "exports": { ".": "./rounds.mjs", "./tx": "./tx.mjs", "./decode": "./decode.mjs" },
   "scripts": { "test": "node --test test.mjs faucet.test.mjs" },
   "dependencies": { "@noble/hashes": "2.0.1", "@tari-project/ootle-wasm-bor": "0.48.0" }
 }

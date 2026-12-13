@@ -167,7 +167,7 @@ test("switches never swallow the argument after them", () => {
 
 // Encoded by Tari's v0.48 Rust crates from the JSON the v0.47 indexer served for the same substate and event.
 test("v0.48 indexers' base64 CBOR reads as the JSON older indexers send", async () => {
-  const { plainBody } = await import("./encoded.mjs");
+  const { plainBody } = await import("./decode.mjs");
   const json = { NonFungible: { data: ["opencodeagent"], mutable_data: [] } };
   assert.deepEqual(plainBody({ state: { up: { substate: "ggOBgoFtb3BlbmNvZGVhZ2VudIA=" } } }).state.up.substate, json);
   assert.deepEqual(plainBody({ state: { up: { substate: json } } }).state.up.substate, json);

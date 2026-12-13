@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileS
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { plainBody } from "./encoded.mjs";
+import { plainBody } from "./decode.mjs";
 import { setup, strip } from "./game.mjs";
 
 export * from "./game.mjs";

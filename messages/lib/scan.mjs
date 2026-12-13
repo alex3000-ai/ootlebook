@@ -3,7 +3,7 @@
 // indexer: it serves the same outputs to everyone.
 
 import { encryptedDataDhKdfAead, unblindOutput } from "@tari-project/ootle-wasm";
-import { plainUtxo } from "../../client/encoded.mjs";
+import { plainUtxo } from "../../client/decode.mjs";
 import { fromHex, toHex } from "./message.mjs";
 
 export const DEFAULT_INDEXER = "https://ootle-indexer-a.tari.com";
