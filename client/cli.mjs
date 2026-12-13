@@ -136,6 +136,7 @@ async function main(argv) {
       break;
     }
     case "settle":
+      await R.game(); // loads the resources the round's substate id is built from
       await send(`settle round ${args[0]}`, R.calls.settle(roundArg(args[0])));
       break;
     case "claim": {
