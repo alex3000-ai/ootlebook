@@ -85,10 +85,11 @@ export async function accountInfo(rpc, name) {
   return { component: a.account.component_address, key: a.account.owner_public_key, index };
 }
 
-/** An account's tTARI in µT. Revealed funds pay fees and stakes; stealth funds (what a transfer usually brings) must be revealed first. */
-export async function balances(rpc, name) {
-  const tari = (await rpc("accounts.get_balances", { account: { Name: name }, refresh: true })).balances.find((b) => b.resource_address === TARI);
-  return { revealed: Number(tari?.balance ?? 0), stealth: Number(tari?.confidential_balance ?? 0) };
+/** An account's TARI (or `resource`) in millionths. Revealed funds pay fees and stakes; stealth funds (what a transfer
+ *  usually brings) must be revealed first. */
+export async function balances(rpc, name, resource = TARI) {
+  const b = (await rpc("accounts.get_balances", { account: { Name: name }, refresh: true })).balances.find((x) => x.resource_address === resource);
+  return { revealed: Number(b?.balance ?? 0), stealth: Number(b?.confidential_balance ?? 0) };
 }
 
 /**

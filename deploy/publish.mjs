@@ -2,9 +2,10 @@
 // Publishes the Ootlebook template and creates its component through a local wallet daemon on the same network,
 // recording both in deployments/<network>.json. Dry-runs by default; --live spends. Every setting is fixed forever.
 //   PATH="$HOME/.cargo/bin:$PATH" cargo build --release --target wasm32-unknown-unknown -p ootlebook
-//   node deploy/publish.mjs --account A [--network esmeralda|mainnet] [--stake µT] [--period E] [--live]
-//   --stake is what every guess stakes (default 100000 µT, 0.1 tTARI); --period is how many epochs each phase of a
-//   round lasts (default 1: on Esmeralda an epoch is about an hour and a half).
+//   node deploy/publish.mjs --account A [--network esmeralda|mainnet] [--stake µ] [--period E] [--live]
+//   --stake is what every guess stakes; --period is how many epochs each phase of a round lasts. On the testnet stakes
+//   are tTARI (default 0.1) and a phase one epoch (about an hour). On mainnet stakes are the play chips of its faucet,
+//   never TARI (create the faucet first: publish-faucet.mjs); by default 10 CHIP, and three ~20-minute epochs a phase.
 //   --create-only skips publishing and creates from the template already recorded.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,9 +26,12 @@ const rpc = walletd();
 const walletNetwork = (await rpc("settings.get", {})).network?.name;
 if (walletNetwork !== network) throw new Error(`the wallet daemon is on ${walletNetwork}, not ${network}: set WALLETD_URL to the ${network} wallet`);
 const live = flags.live === true;
-const settings = { stake: BigInt(flags.stake ?? 100_000), period: BigInt(flags.period ?? 1) };
+const mainnet = network === "mainnet";
+const settings = { stake: BigInt(flags.stake ?? (mainnet ? 10_000_000 : 100_000)), period: BigInt(flags.period ?? (mainnet ? 3 : 1)) };
 
 const dep = existsSync(PATH) ? JSON.parse(readFileSync(PATH, "utf8")) : {};
+const payment = mainnet ? dep.faucet?.chips : TARI;
+if (!payment) throw new Error("mainnet stakes play chips, never TARI: create the chip faucet first (deploy/publish-faucet.mjs --network mainnet)");
 function save() {
   mkdirSync(dirname(PATH), { recursive: true });
   writeFileSync(PATH, JSON.stringify(dep, (_, v) => (typeof v === "bigint" ? String(v) : v), 2) + "\n");
@@ -47,7 +51,7 @@ if (!flags["create-only"]) {
 const acct = await accountInfo(rpc, flags.account);
 const r = await submitInstructions(rpc, {
   feeAccount: acct.component, signerIndex: acct.index, live, indexer, ceiling: Number(flags["max-fee"] ?? 30_000),
-  instructions: [callFunction(dep.template, "new", [cbor.resource(TARI), ...Object.values(settings).map(cbor.uint)])],
+  instructions: [callFunction(dep.template, "new", [cbor.resource(payment), ...Object.values(settings).map(cbor.uint)])],
 });
 if (!live) {
   console.log(`create: dry run fee ${r.required_fee} µT`);
@@ -56,7 +60,7 @@ if (!live) {
 // The new component is the one in the result that isn't the fee account.
 const text = JSON.stringify(r.result);
 const component = text.match(/component_[0-9a-f]{64}/g)?.find((c) => c !== acct.component);
-Object.assign(dep, { deployed: new Date().toISOString().slice(0, 10), component, payment_resource: TARI, settings });
+Object.assign(dep, { deployed: new Date().toISOString().slice(0, 10), component, payment_resource: payment, settings });
 dep.transactions.create = r.transaction_id;
 // A redeploy's old resources would fail the client's check against the new component, so drop them first.
 delete dep.resources;

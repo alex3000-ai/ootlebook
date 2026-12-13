@@ -48,8 +48,8 @@ const workspaceArg = (id) => ({ Workspace: { id, offset: null } });
 export const callMethodWs = (component, method, args) => ({
   CallMethod: { call: { Address: component }, method, args: args.map((a) => (a && a.ws !== undefined ? workspaceArg(a.ws) : lit(a))) },
 });
-/** Withdraws `amount` µT of TARI from the account into workspace 0, for a call that takes a bucket ({ws: 0}). */
-export const withdrawTari = (account, amount) => [callMethod(account, "withdraw", [cbor.resource(TARI), cbor.uint(amount)]), toWorkspace(0)];
+/** Withdraws `amount` (in millionths) of `resource` from the account into workspace 0, for a call that takes a bucket ({ws: 0}). */
+export const withdraw = (account, amount, resource = TARI) => [callMethod(account, "withdraw", [cbor.resource(resource), cbor.uint(amount)]), toWorkspace(0)];
 /** Deposits the bucket the previous instruction returned into the account. */
 export const depositReturned = (account) => [toWorkspace(1), callMethodWs(account, "deposit", [{ ws: 1 }])];
 
@@ -90,10 +90,11 @@ export function rejection(result) {
 /** What a refusal means and what to do about it, for the few the game causes in practice; null for any other.
  *  `account` is the paying account's component: a new one has nothing on the chain until it is funded. */
 export function explain(reason, account) {
+  // On mainnet the faucet gives play chips for stakes, and fees need revealed TARI.
   const topUp = "claim from the faucet (node faucet.mjs claim --account A --live) or move stealth funds in (node cli.mjs reveal-funds --account A <µT> --live)";
   const short = /insufficient revealed funds\. Required: (\d+), Available: (\d+)/.exec(reason);
-  if (short) return `not enough revealed tTARI: this needs ${short[1]} µT and the account has ${short[2]} µT. Either ${topUp}`;
-  if (account && reason.includes(`Substate ${account} does not exist`)) return `not enough revealed tTARI: this account holds nothing on the chain yet. Either ${topUp}`;
+  if (short) return `not enough revealed funds: this needs ${short[1] / 1e6} and the account has ${short[2] / 1e6}. Either ${topUp}`;
+  if (account && reason.includes(`Substate ${account} does not exist`)) return `not enough revealed funds: this account holds nothing on the chain yet. Either ${topUp}`;
   const closed = /round (\d+) is not taking (guesses|reveals)/.exec(reason);
   if (closed) return `round ${closed[1]} is closed to ${closed[2]}: it has ended or hasn't started. Run status to see which round takes guesses and which takes reveals now`;
   return null;

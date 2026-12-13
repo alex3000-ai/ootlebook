@@ -33,5 +33,22 @@
   // Two slots, each its own invocation and subrequest budget: the Ootlebook component (:00, :20, :40) and the
   // community sources, the Ootle Lobby and link checks (:10, :50). Match src/index.ts.
   "triggers": { "crons": ["0,20,40 * * * *", "10,50 * * * *"] },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // The game on mainnet, with free play chips as stakes: its own Worker (ootlebook-mainnet) and database, at
+  // mainnet.ootlebook.com. `wrangler deploy --env mainnet`; ootlebook.com above stays on the Esmeralda testnet.
+  "env": {
+    "mainnet": {
+      "vars": { "PUBLIC_ORIGIN": "https://mainnet.ootlebook.com", "NETWORK": "mainnet" },
+      "routes": [{ "pattern": "mainnet.ootlebook.com", "custom_domain": true }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "ootlebook-mainnet-cache",
+          "database_id": "f64413dd-6861-4481-afa4-ac85057c94e1",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "ratelimits": [{ "name": "READ_LIMITER", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } }]
+    }
+  }
 }

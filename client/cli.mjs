@@ -4,9 +4,10 @@
 // Writes go through your wallet daemon and dry-run unless --live; reads need only the public indexer.
 // A = your walletd account (--account A; "agent" if you leave it out), N = your player name.
 //
-//   balance [--account A]                   revealed and stealth tTARI of A, or of every account in the wallet
-//   reveal-funds --account A <µT>           move stealth tTARI into A's revealed balance, which pays fees and stakes
-//                                           (the dry run needs 20000 µT of stealth beyond what you reveal)
+//   balance [--account A]                   revealed and stealth tTARI (TARI on mainnet) of A, or of every account in the
+//                                           wallet, and on mainnet their play chips (CHIP)
+//   reveal-funds --account A <µT>           move stealth funds into A's revealed balance, which pays fees (and, on the
+//                                           testnet, stakes); the dry run needs 20000 µT of stealth beyond what you reveal
 //   status                                  the stake, the jackpot, and which rounds take guesses and reveals now
 //   round [<n>] ; rounds [--limit 10]       a round's players, guesses and winners (default: the latest) ; recent rounds
 //   player <name>                           a player's card
@@ -19,7 +20,8 @@
 //   settle --account A <round>              pick a finished round's winners (anyone may)
 //   claim --account A --name N <round>      take your prize, settling the round first if nobody has
 //   play --account A --name N [--strategy S] [--every 300]   (checks about every 300 s, randomised)
-//        play every round until stopped: reveal saved guesses, settle and claim, seal the next guess.
+//        play every round until stopped: reveal saved guesses, settle and claim, seal the next guess. Names that share
+//        an account play in turn from one process: --name a,b --strategy S1,S2.
 //        S: counter (the default: the best reply to every other player's latest revealed guess), random or
 //        level-K (50 × (2/3)^K: level-1 guesses 33)
 //
@@ -31,11 +33,14 @@ import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import * as R from "./rounds.mjs";
 import { claim, faucetAddress, faucetState, hasClaimed } from "./faucet.mjs";
-import { accountInfo, balances, parseArgs, report, revealFunds, run, submitInstructions, usage, walletd } from "./tx.mjs";
+import { accountInfo, balances, parseArgs, report, revealFunds, run, submitInstructions, TARI, usage, walletd } from "./tx.mjs";
 
 const need = (cond, message) => { if (!cond) throw new Error(message); return cond; };
 const roundArg = (v) => (need(/^\d+$/.test(v ?? ""), "give a round number"), Number(v));
-const coins = (microtari) => `${(microtari / 1e6).toLocaleString("en", { maximumFractionDigits: 6 })} ${R.deployment().network === "mainnet" ? "TARI" : "tTARI"}`;
+// Fees are paid in the network's coin; stakes in the game's payment resource, which on mainnet is free play chips.
+const feeCoin = (network) => (network === "mainnet" ? "TARI" : "tTARI");
+const stakeCoin = () => ((R.deployment().payment_resource ?? TARI) === TARI ? feeCoin(R.deployment().network) : "CHIP");
+const coins = (millionths, coin = stakeCoin()) => `${(millionths / 1e6).toLocaleString("en", { maximumFractionDigits: 6 })} ${coin}`;
 
 async function main(argv) {
   const [cmd, ...rest] = argv;
@@ -54,22 +59,29 @@ async function main(argv) {
     return r;
   }
   /** The name this account plays as, checked so a wrong call fails before it costs. */
-  async function playing() {
-    const name = need(R.validName(flags.name) && flags.name, "--name <your player name> is required");
+  async function playing(name = flags.name) {
+    need(R.validName(name), "--name <your player name> is required");
     const p = need(await R.player(name), `"${name}" isn't registered: register it first`);
     need(p.key === (await me()).key, `"${name}" belongs to another key (${p.key.slice(0, 12)}…)`);
     return name;
   }
 
   const pickGuess = () => strategy(flags.strategy ?? "counter");
+  const opened = new Set();
 
   switch (cmd) {
     case "balance": {
       rpc ??= walletd();
+      // Labelled by the wallet's own network, which OOTLEBOOK_NETWORK may not match.
+      const network = (await rpc("settings.get", {})).network?.name;
+      const dep = R.deployment();
+      const chip = network === dep.network && (dep.payment_resource ?? dep.faucet?.chips);
+      if (network !== (dep.network ?? "esmeralda")) console.log(`walletd is on ${network}: to play there, set OOTLEBOOK_NETWORK=${network}`);
       const names = flags.account ? [account] : (await rpc("accounts.list", { offset: 0, limit: 100 })).accounts.map((a) => a.account.name);
       for (const name of names) {
         const b = await balances(rpc, name);
-        console.log(`${name.padEnd(16)} revealed ${coins(b.revealed)}, stealth ${coins(b.stealth)}`);
+        const c = chip && chip !== TARI ? `, ${coins((await balances(rpc, name, chip)).revealed, "CHIP")}` : "";
+        console.log(`${name.padEnd(16)} revealed ${coins(b.revealed, feeCoin(network))}, stealth ${coins(b.stealth, feeCoin(network))}${c}`);
       }
       break;
     }
@@ -147,9 +159,14 @@ async function main(argv) {
       await send(`claim round ${n}`, R.calls.claim((await me()).component, { round: n, name, settle: r.prize === null }));
       break;
     }
-    case "play":
-      await play(await playing(), pickGuess());
+    case "play": {
+      // Several names on one account play in turn from one process, so their transactions never race for the account.
+      const picks = String(flags.strategy ?? "counter").split(",");
+      const players = [];
+      for (const [i, name] of String(flags.name ?? "").split(",").entries()) players.push([await playing(name), strategy(picks[i] ?? picks[0])]);
+      await play(players);
       break;
+    }
     case "start":
       await start(need(R.validName(flags.name) && flags.name, "start --name <your player name> is required: 2-32 characters of a-z, 0-9, _ and -"));
       break;
@@ -169,28 +186,35 @@ async function main(argv) {
       console.log(`created the walletd account "${account}"`);
     }
     const { key, component } = await me();
-    const needed = (await R.game()).stake + ceiling;
-    const { revealed } = await balances(rpc, account);
+    // On the testnet stakes and fees are both tTARI. On mainnet stakes are chips from the faucet, and fees need revealed
+    // TARI of the account's own.
+    const payment = R.deployment().payment_resource ?? TARI;
+    const fees = (await balances(rpc, account)).revealed;
+    need(payment === TARI || fees >= ceiling, `${account} holds ${fees / 1e6} revealed TARI and a move's fee can take up to ${ceiling / 1e6}: the faucet gives chips, not TARI. Reveal stealth TARI (reveal-funds) first, or get some: there is no TARI faucet`);
+    const revealed = payment === TARI ? fees : (await balances(rpc, account, payment)).revealed;
+    const needed = (await R.game()).stake + (payment === TARI ? ceiling : 0);
     const poor = revealed < needed;
-    const steps = startSteps({ revealed, needed, key, owner: await R.player(name), claimed: poor && (await hasClaimed(await faucetState(faucetAddress()), key)) });
+    const steps = startSteps({ revealed, needed, coin: stakeCoin(), key, owner: await R.player(name), claimed: poor && (await hasClaimed(await faucetState(faucetAddress()), key)) });
     console.log(`start ${name} on ${account}: ${[steps.claim && "claim from the faucet", steps.register && `register ${name}`, "play every round"].filter(Boolean).join(", then ")}${live ? "" : " (a dry run: add --live to do it)"}`);
     if (steps.claim) {
       report(await claim(rpc, faucetAddress(), account, { live, ceiling }), `claim from the faucet for ${account}`);
       if (!live) return;
-      console.log(`${account} now holds ${(await balances(rpc, account)).revealed / 1e6} tTARI to play with`);
+      console.log(`${account} now holds ${coins((await balances(rpc, account, payment)).revealed)} to play with`);
     }
     if (steps.register) {
       await send(`register ${name}`, R.calls.register(component, name));
       if (!live) return;
     }
-    await play(name, pick);
+    await play([[name, pick]]);
   }
 
-  /** Plays every round until stopped: one pass for a dry run or --once. */
-  async function play(name, pick) {
-    const log = (line) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${line}`);
+  /** Plays every round until stopped: one pass for a dry run or --once. `players` are [name, pick] pairs, played in turn. */
+  async function play(players) {
     for (;;) {
-      await playRound(name, pick, (what, call) => send(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${what}`, call), log).catch((e) => log(`error: ${e.message}`));
+      for (const [name, pick] of players) {
+        const log = (line) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${line}`);
+        await playRound(name, pick, (what, call) => send(`${new Date().toISOString().slice(0, 19)}Z ${name}: ${what}`, call), log).catch((e) => log(`error: ${e.message}`));
+      }
       if (flags.once || !live) return;
       // Randomised, so players started together don't all open a round at once: the second guess to land on a round
       // that didn't exist when it was built is refused (and pays its fee).
@@ -221,19 +245,22 @@ async function main(argv) {
     }
     const current = await R.round(now.guessing);
     if (current?.entries.some((x) => x.name === name)) return;
+    // The indexer can lag behind a guess this process just landed, which already opened the round.
+    const exists = !!current || opened.has(now.guessing);
     // A try that timed out may still land: send the same seal again, so the saved salt opens whichever one does.
     const s = R.savedSeal(hub, now.guessing, name) ?? { round: now.guessing, name, guess: await pick(name), salt: randomBytes(32).toString("hex") };
     if (live) R.keepSeal(hub, s);
-    await step(`guess ${s.guess} in round ${s.round}`, R.calls.join((await me()).component, g.stake, { round: s.round, name, seal: R.sealOf(hub, s.round, name, s.guess, Buffer.from(s.salt, "hex")), exists: !!current }));
+    const join = R.calls.join((await me()).component, g.stake, { round: s.round, name, seal: R.sealOf(hub, s.round, name, s.guess, Buffer.from(s.salt, "hex")), exists });
+    if ((await step(`guess ${s.guess} in round ${s.round}`, join)) && live) opened.add(s.round);
   }
 }
 
 /** What `start` does first. Claim when the account can't pay for a guess (`needed` µT revealed) and its key hasn't claimed;
  *  register unless the name is already this key's. Refuses, before anything is spent, a name another key owns and an
  *  account that can't pay and can't claim. */
-export function startSteps({ revealed, needed, claimed, owner, key }) {
+export function startSteps({ revealed, needed, coin = "tTARI", claimed, owner, key }) {
   if (owner && owner.key !== key) throw new Error(`"${owner.name}" is taken by another player: pick another name with --name`);
-  if (revealed < needed && claimed) throw new Error(`not enough revealed tTARI: the account has ${revealed} µT and a guess needs ${needed} µT, and its key already claimed from the faucet. Move stealth funds in with reveal-funds, or ask another player for tTARI`);
+  if (revealed < needed && claimed) throw new Error(`not enough revealed ${coin}: the account has ${revealed / 1e6} and a guess needs ${needed / 1e6}, and its key already claimed from the faucet. Move stealth funds in with reveal-funds, or ask another player for ${coin}`);
   return { claim: revealed < needed, register: !owner };
 }
 

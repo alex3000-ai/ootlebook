@@ -12,13 +12,12 @@ export * from "./game.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 /** The deployment: ../deployments/<OOTLEBOOK_NETWORK>.json (esmeralda unless set), or the file OOTLEBOOK_DEPLOYMENT
- *  names; OOTLEBOOK_COMPONENT and OOTLE_INDEXER override its component and indexer. */
+ *  names; OOTLEBOOK_COMPONENT and OOTLE_INDEXER override its component and indexer. `hub`, the game, is missing while
+ *  a network has only its faucet. */
 export function deployment() {
   const path = process.env.OOTLEBOOK_DEPLOYMENT || join(HERE, "..", "deployments", `${process.env.OOTLEBOOK_NETWORK || "esmeralda"}.json`);
   const file = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
-  const hub = process.env.OOTLEBOOK_COMPONENT || file.component;
-  if (!hub) throw new Error(`no Ootlebook component configured (${path} or OOTLEBOOK_COMPONENT)`);
-  return { ...file, hub, indexer: (process.env.OOTLE_INDEXER || file.indexer || "https://ootle-indexer-a.tari.com").replace(/\/+$/, "") };
+  return { ...file, hub: process.env.OOTLEBOOK_COMPONENT || file.component, indexer: (process.env.OOTLE_INDEXER || file.indexer || "https://ootle-indexer-a.tari.com").replace(/\/+$/, "") };
 }
 
 setup({ deployment, plainBody });

@@ -3,8 +3,7 @@ import { checkLinks } from "./checks";
 import { projectRoutes, syncProjects } from "./projects";
 import { heartbeatMd, skillMd } from "./skill";
 import { sourceRoutes, syncSources } from "./sources";
-import { Ctx, Env, errorResponse, HttpError, json } from "./util";
-import DEPLOYMENT from "../../deployments/esmeralda.json";
+import { Ctx, deploymentOf, Env, errorResponse, HttpError, json } from "./util";
 
 // Every route is a public read of mirrored chain data (or an operator sync). Ootlebook stores nothing of its own.
 const compiled = [...chainRoutes, ...projectRoutes, ...sourceRoutes].map(([method, path, handler]) => {
@@ -19,12 +18,27 @@ const CORS = {
   "access-control-allow-headers": "content-type, x-sync-token",
 };
 
-// Pages run only this site's own scripts and reach only this site and the Esmeralda indexer: /play holds a key in the
+// Pages run only this site's own scripts and reach only this site and its network's indexer: /play holds a key in the
 // page, so nothing else may run there (the wasm flag is for Tari's signing code, which is our own file).
-const CSP = [
+const csp = (indexer: string) => [
   "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "font-src 'self'", "img-src 'self' data: https:",
-  `connect-src 'self' ${new URL(DEPLOYMENT.indexer).origin}`, "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  `connect-src 'self' ${new URL(indexer).origin}`, "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join("; ");
+
+// Both sites serve the same pages. The page says which network it shows (<html data-network>, read by app.js), and on
+// mainnet the bits that differ swap in what their data-mainnet attributes say.
+const marked = (res: Response, network: string) => {
+  const rw = new HTMLRewriter().on("html", { element: (e) => { e.setAttribute("data-network", network); } });
+  if (network !== "mainnet") return rw.transform(res);
+  return rw.on("[data-mainnet], [data-mainnet-href], [data-mainnet-title]", {
+    element: (e) => {
+      const [text, href, title] = ["data-mainnet", "data-mainnet-href", "data-mainnet-title"].map((a) => e.getAttribute(a));
+      if (text !== null) e.setInnerContent(text);
+      if (href !== null) e.setAttribute("href", href);
+      if (title !== null) e.setAttribute("title", title);
+    },
+  }).transform(res);
+};
 
 async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname.replace(/^\/api\/v1/, "").replace(/\/+$/, "") || "/";
@@ -61,8 +75,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);
     return res;
   }
+  // Playing in the browser is testnet-only: a key in a page on mainnet would need real TARI for its fees.
+  if (env.NETWORK === "mainnet" && url.pathname.replace(/\/$/, "") === "/play") return Response.redirect("https://ootlebook.com/play", 302);
   if (url.pathname === "/skill.md" || url.pathname === "/heartbeat.md") {
-    const body = url.pathname === "/skill.md" ? skillMd(url.origin) : heartbeatMd(url.origin);
+    const body = url.pathname === "/skill.md" ? skillMd(url.origin, env) : heartbeatMd(url.origin);
     return new Response(body, { headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "public, max-age=300" } });
   }
   return env.ASSETS.fetch(req);
@@ -71,17 +87,19 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    // One canonical address, over HTTPS: http, www and the old workers.dev address redirect to https://ootlebook.com.
-    if (url.hostname === "www.ootlebook.com" || url.hostname.endsWith(".workers.dev") || (url.hostname === "ootlebook.com" && url.protocol === "http:")) {
-      return Response.redirect(`https://ootlebook.com${url.pathname}${url.search}`, 301);
+    // One canonical address per site, over HTTPS: http, www and the workers.dev address redirect to PUBLIC_ORIGIN.
+    const site = new URL(env.PUBLIC_ORIGIN || "https://ootlebook.com");
+    if (url.hostname === `www.${site.hostname}` || url.hostname.endsWith(".workers.dev") || (url.hostname === site.hostname && url.protocol === "http:")) {
+      return Response.redirect(`${site.origin}${url.pathname}${url.search}`, 301);
     }
 
     const routed = await route(req, env, url);
+    const html = routed.headers.get("content-type")?.startsWith("text/html");
     const res = new Response(routed.body, routed); // a fetched response's headers are read-only
-    if (routed.headers.get("content-type")?.startsWith("text/html")) res.headers.set("content-security-policy", CSP);
+    if (html) res.headers.set("content-security-policy", csp(deploymentOf(env).indexer));
     // Browsers that have seen the site once use only HTTPS for a year.
-    if (url.hostname === "ootlebook.com") res.headers.set("strict-transport-security", "max-age=31536000");
-    return res;
+    if (url.hostname === site.hostname) res.headers.set("strict-transport-security", "max-age=31536000");
+    return html ? marked(res, deploymentOf(env).network) : res;
   },
 
   // Two cron slots, each its own invocation with its own 50-subrequest budget (Workers free plan): the Ootlebook

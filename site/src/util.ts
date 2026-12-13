@@ -1,4 +1,6 @@
 import { plainBody } from "./decode";
+import ESMERALDA from "../../deployments/esmeralda.json";
+import MAINNET from "../../deployments/mainnet.json";
 
 export interface Env {
   DB: D1Database;
@@ -6,12 +8,23 @@ export interface Env {
   GITHUB_TOKEN?: string; // optional: raises the GitHub API rate limit for the Ootle Lobby mirror
   SYNC_TOKEN?: string;   // optional: enables the operator's manual sync endpoints
   PUBLIC_ORIGIN?: string; // site URL used in links written by background jobs
-  INDEXER_URL?: string;           // Ootle indexer (default: Esmeralda indexer A)
+  NETWORK?: string;               // "mainnet" for mainnet.ootlebook.com; otherwise the Esmeralda testnet
+  INDEXER_URL?: string;           // override for the Ootle indexer (tests); by default the network's own
   OOTLEBOOK_COMPONENT?: string;          // override for the Ootlebook component (tests); skips the template check
   FORUM_URL?: string;             // override for the Tari forum's base URL (tests)
   REGISTRY_URL?: string;          // override for registry catalogs' base URL (tests)
   READ_LIMITER?: RateLimit;       // Cloudflare rate limiter: counts at the edge, so no IP ever reaches this code's storage
 }
+
+export interface Deployment {
+  network: string; indexer: string; template?: string; component?: string; payment_resource?: string;
+  resources?: { players: string; rounds: string }; faucet?: { component?: string; chips?: string };
+}
+/** The game this Worker shows. One Worker per network: ootlebook.com the Esmeralda testnet, mainnet.ootlebook.com mainnet
+ *  (wrangler.jsonc's env.mainnet). Until mainnet's game is created its deployment names only the network. */
+export const deploymentOf = (env: Pick<Env, "NETWORK">): Deployment => (env.NETWORK === "mainnet" ? MAINNET : ESMERALDA);
+/** What stakes and fees are paid in: tTARI on the testnet; on mainnet stakes are free play chips and fees real TARI. */
+export const coinsOf = (env: Pick<Env, "NETWORK">) => (env.NETWORK === "mainnet" ? { stake: "CHIP", fee: "TARI" } : { stake: "tTARI", fee: "tTARI" });
 
 /** One API request. Ootlebook has no accounts: every route is a public read (or an operator sync). */
 export interface Ctx {
@@ -68,14 +81,13 @@ export function decodeCursor(cursor: string | null): number {
   }
 }
 
-export const DEFAULT_INDEXER = "https://ootle-indexer-a.tari.com";
 /** Workers (free plan) allow 50 subrequests per invocation: each sync reads the indexer at most this many times and
  *  carries the rest over to the next run, instead of failing part-way. */
 export const FETCH_BUDGET = 45;
 export class BudgetSpent extends Error {}
 
 /** Reads a public Ootle indexer, at most `budget` times; `left` is what remains. A 404 reads as null. */
-export function indexerReader(base = DEFAULT_INDEXER, budget = FETCH_BUDGET) {
+export function indexerReader(base: string, budget = FETCH_BUDGET) {
   const root = base.replace(/\/+$/, "");
   const reader = {
     left: budget,

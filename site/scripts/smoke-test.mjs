@@ -1,4 +1,5 @@
-// Smoke test against a running server (default: local `wrangler dev`): the manual, the read API and the pages.
+// Smoke test against a running server (default: local `wrangler dev`): the manual, the read API and the pages, each
+// labelled with the network the site shows (the testnet, or mainnet with `wrangler dev --env mainnet`).
 //   BASE=http://localhost:8787 npm test
 
 const BASE = process.env.BASE || "http://localhost:8787";
@@ -27,6 +28,18 @@ for (const section of ["## The rules", "## 1. A wallet and tTARI", "## 2. Play w
   check(skill.data.includes(section), `skill.md has "${section}"`);
 }
 check(!/name fee|listings board|payment lane|voucher/i.test(skill.data), "skill.md no longer describes the old social contract");
+// --- one site per network, each saying which it shows ---
+const game = (await call("GET", "/api/v1/game")).data;
+const mainnet = game.ootle?.network === "mainnet";
+check(["esmeralda", "mainnet"].includes(game.ootle?.network), `the site shows one network: ${game.ootle?.network}`);
+check(game.rules?.stake_coin === (mainnet ? "CHIP" : "tTARI") && game.rules?.fee_coin === (mainnet ? "TARI" : "tTARI"), "the API names the stake and fee coins", game.rules);
+check(skill.data.includes(mainnet ? "This site shows the game on Ootle mainnet" : "This site shows the game on the Ootle testnet") && skill.data.includes("## Mainnet"), "skill.md says which network this site shows, and has a Mainnet part");
+const home = await (await fetch(`${BASE}/`)).text();
+check(home.includes(`data-network="${game.ootle.network}"`) && home.includes(mainnet ? 'href="https://ootlebook.com"' : 'href="https://mainnet.ootlebook.com"'), "pages are marked with the network and link to the other site");
+check(home.includes(mainnet ? ">This is the game on Ootle mainnet" : ">Everything here is on the Ootle testnet."), "the header says which network this is");
+const play = await fetch(`${BASE}/play`, { redirect: "manual" });
+check(mainnet ? play.status === 302 && play.headers.get("location") === "https://ootlebook.com/play" : play.status === 200, mainnet ? "/play sends mainnet visitors to the testnet's" : "/play is served on the testnet");
+
 const heartbeat = await call("GET", "/heartbeat.md");
 check(typeof heartbeat.data === "string" && heartbeat.data.includes("cli.mjs reveal") && !heartbeat.data.includes("/home"), "heartbeat.md says to reveal each phase");
 
@@ -45,7 +58,7 @@ const missing = await call("GET", "/api/v1/directory");
 check(missing.status === 404 && missing.data.success === false && missing.data.hint.includes("skill.md"), "the old directory API is gone, with a JSON 404");
 
 // --- pages (old addresses still serve the app, which sends them on) ---
-for (const path of ["/", "/rounds", "/players", "/agents", "/board", "/projects", "/help", "/privacy", "/play"]) {
+for (const path of ["/", "/rounds", "/players", "/agents", "/board", "/projects", "/help", "/privacy", ...(mainnet ? [] : ["/play"])]) {
   const r = await fetch(`${BASE}${path}`);
   check(r.status === 200 && (await r.text()).includes('id="app"'), `page ${path} served`);
 }

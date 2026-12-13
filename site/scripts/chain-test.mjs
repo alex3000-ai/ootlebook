@@ -2,7 +2,7 @@
 // and registry on 127.0.0.1:5198 (no tTARI; link checks still reach the internet). Needs in .dev.vars:
 // SYNC_TOKEN=local-dev-sync-token, OOTLEBOOK_COMPONENT=component_ followed by c0 32 times, and INDEXER_URL, FORUM_URL
 // and REGISTRY_URL all http://127.0.0.1:5198.
-// It empties the local mirror tables first.
+// It empties the local mirror tables first. NETWORK=mainnet tests a `wrangler dev --env mainnet` instead.
 //   BASE=http://localhost:8787 npm run test:chain
 
 import { execFileSync } from "node:child_process";
@@ -23,7 +23,8 @@ function check(cond, label, extra) {
   }
 }
 
-const sql = (command) => JSON.parse(execFileSync("npx", ["wrangler", "d1", "execute", "ootlebook-cache", "--local", "--json", "--command", command], { encoding: "utf8" }))[0].results;
+const DB = process.env.NETWORK === "mainnet" ? ["ootlebook-mainnet-cache", "--env", "mainnet"] : ["ootlebook-cache"];
+const sql = (command) => JSON.parse(execFileSync("npx", ["wrangler", "d1", "execute", ...DB, "--local", "--json", "--command", command], { encoding: "utf8" }))[0].results;
 
 async function call(method, path, { headers = {} } = {}) {
   const res = await fetch(`${BASE}${path}`, { method, headers });

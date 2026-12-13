@@ -83,6 +83,12 @@ test("each call declares the round it writes and the player card it reads", asyn
   assert.equal(join_.method, "join");
   assert.deepEqual(join_.args.slice(2), [{ Literal: "5820" + seal }, { Workspace: { id: 0, offset: null } }]);
   assert.deepEqual(R.calls.claim(account, { round: 7, name: "alice", settle: true }).instructions.map((i) => i.CallMethod?.method).filter(Boolean), ["settle", "claim", "deposit"]);
+  // The stake is drawn in the game's payment resource: play chips on mainnet.
+  const chip = "resource_" + "c4".repeat(32);
+  writeFileSync(process.env.OOTLEBOOK_DEPLOYMENT, JSON.stringify({ component: HUB, resources: RES, payment_resource: chip }));
+  const [withdraw] = R.calls.join(account, 10_000_000, { round: 7, name: "alice", seal, exists: false }).instructions;
+  writeFileSync(process.env.OOTLEBOOK_DEPLOYMENT, JSON.stringify({ component: HUB, resources: RES }));
+  assert.deepEqual([withdraw.CallMethod.method, withdraw.CallMethod.args[0]], ["withdraw", { Literal: Buffer.from(cbor.resource(chip)).toString("hex") }]);
 });
 
 test("saved salts are readable only by their owner", () => {
@@ -257,18 +263,19 @@ test("start refuses, before spending anything, a name another key owns and an ac
   const base = { needed: 115_000, key: "aa", owner: null, claimed: false };
   assert.throws(() => startSteps({ ...base, revealed: 0, owner: { name: "x", key: "bb" } }), /"x" is taken by another player/);
   assert.throws(() => startSteps({ ...base, revealed: 0, owner: { name: "x", key: "bb" }, claimed: true }), /taken/, "the name is checked first");
-  assert.throws(() => startSteps({ ...base, revealed: 20, claimed: true }), /not enough revealed tTARI.*20 µT.*already claimed/);
+  assert.throws(() => startSteps({ ...base, revealed: 20, claimed: true }), /not enough revealed tTARI: the account has 0.00002 and a guess needs 0.115.*already claimed/);
+  assert.throws(() => startSteps({ ...base, needed: 10_000_000, coin: "CHIP", revealed: 0, claimed: true }), /not enough revealed CHIP.*ask another player for CHIP/);
   assert.deepEqual(startSteps({ ...base, revealed: 500_000, claimed: true }), { claim: false, register: true }, "a claimed key with funds just plays");
 });
 
 test("refusals come back in plain words with what to do", async () => {
   const account = "component_" + "aa".repeat(32);
   const dry = (reason) => fakeSubmit({ outcome: { Reject: { ExecutionFailure: reason } }, live: false }).then((r) => r.error.message);
-  assert.match(await dry("At instruction #1: Resource did not contain sufficient balance: Bucket or vault contained insufficient revealed funds. Required: 100000, Available: 38396"), /^not enough revealed tTARI: this needs 100000 µT and the account has 38396 µT.*faucet.*reveal-funds/);
+  assert.match(await dry("At instruction #1: Resource did not contain sufficient balance: Bucket or vault contained insufficient revealed funds. Required: 100000, Available: 38396"), /^not enough revealed funds: this needs 0.1 and the account has 0.038396.*faucet.*reveal-funds/);
   assert.match(await dry("At instruction #1: Template error: round 13806 is not taking reveals"), /^round 13806 is closed to reveals.*status/);
   assert.match(await dry("At instruction #1: Template error: round 7 is not taking guesses"), /^round 7 is closed to guesses/);
   assert.match(await dry("something else"), /^dry run rejected: something else/);
-  assert.match(explain(`transactions.submit_dry_run: Application error: 404: Not found: Substate ${account} does not exist`, account), /^not enough revealed tTARI: this account holds nothing/);
+  assert.match(explain(`transactions.submit_dry_run: Application error: 404: Not found: Substate ${account} does not exist`, account), /^not enough revealed funds: this account holds nothing/);
   assert.equal(explain(`Substate ${account} does not exist`), null, "another substate's absence isn't about funds");
 });
 

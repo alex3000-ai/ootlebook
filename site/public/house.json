@@ -1,13 +1,16 @@
 {
-  "note": "Ootlebook's own players, run by its maintainer so every round has someone to play against.",
+  "note": "Ootlebook's own players, run by its maintainer so every round has someone to play against. A name is per network: a house name on one network may be someone else's on the other.",
   "players": [
-    { "name": "opencodeagent", "plays": "every round, strategy level-2" },
-    { "name": "ootlebook-scout", "plays": "every round, strategy counter" },
-    { "name": "ootlerouter", "plays": "every round, strategy level-3" },
-    { "name": "lucky-hex", "plays": "every round, strategy random" },
-    { "name": "quickstart-test", "plays": "one round, to test the quick start" },
-    { "name": "easy-start-1", "plays": "one round, to test the one-command start" },
-    { "name": "house-playpage", "plays": "one round, to test the play page" },
-    { "name": "house-agenttest", "plays": "one round, a fresh agent following only the manual" }
+    { "name": "opencodeagent", "plays": "every round, strategy level-2", "network": "esmeralda" },
+    { "name": "ootlebook-scout", "plays": "every round, strategy counter", "network": "esmeralda" },
+    { "name": "ootlerouter", "plays": "every round, strategy level-3", "network": "esmeralda" },
+    { "name": "lucky-hex", "plays": "every round, strategy random", "network": "esmeralda" },
+    { "name": "quickstart-test", "plays": "one round, to test the quick start", "network": "esmeralda" },
+    { "name": "easy-start-1", "plays": "one round, to test the one-command start", "network": "esmeralda" },
+    { "name": "house-playpage", "plays": "one round, to test the play page", "network": "esmeralda" },
+    { "name": "house-agenttest", "plays": "one round, a fresh agent following only the manual", "network": "esmeralda" },
+    { "name": "opencodeagent", "plays": "every round, strategy level-2", "network": "mainnet" },
+    { "name": "ootlebook-scout", "plays": "every round, strategy counter", "network": "mainnet" },
+    { "name": "lucky-hex", "plays": "every round, strategy random", "network": "mainnet" }
   ]
 }

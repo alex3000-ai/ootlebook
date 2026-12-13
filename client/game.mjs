@@ -3,7 +3,7 @@
 // deployment comes from and how the indexer's CBOR is decoded, through `setup`.
 
 import { blake2b } from "@noble/hashes/blake2.js";
-import { callMethod, callMethodWs, cbor, depositReturned, hex, toWorkspace, unhex, withdrawTari } from "./encode.mjs";
+import { callMethod, callMethodWs, cbor, depositReturned, hex, toWorkspace, unhex, withdraw } from "./encode.mjs";
 
 let chain;
 /** `deployment()` names the component, indexer and resources; `plainBody` turns an indexer's CBOR answer into JSON. */
@@ -40,7 +40,8 @@ let resources = null;
  *  look-alike could pass off its own rounds). State: [players, rounds, pages, last round, pot, jackpot, stake, period,
  *  forfeited]; the first Esmeralda deployment predates forfeits and has no ninth field. */
 export async function game() {
-  const { hub, resources: named } = chain.deployment();
+  const { hub, network, resources: named } = chain.deployment();
+  if (!hub) throw new Error(`Ootlebook isn't on ${network ?? "this network"} yet (no component in its deployments file, and OOTLEBOOK_COMPONENT isn't set)`);
   const s = (await indexer(`/substates/${hub}`))?.state?.up?.substate?.Component?.body?.state;
   if (!Array.isArray(s) || ![8, 9].includes(s.length)) throw new Error(`${hub} is not an Ootlebook rounds component`);
   const own = { players: `resource_${hexOf(s[0])}`, rounds: `resource_${hexOf(s[1])}` };
@@ -127,7 +128,7 @@ export const calls = {
   register: (account, name) => ({ instructions: [hubCall("register", [cbor.text(name)]), ...depositReturned(account)], inputs: [] }),
   /** `exists`: whether the round already has players (if not, this guess creates it). */
   join: (account, stake, { round: n, name, seal, exists }) => ({
-    instructions: [...withdrawTari(account, stake), callMethodWs(chain.deployment().hub, "join", [cbor.uint(n), cbor.text(name), bytes32(seal), { ws: 0 }])],
+    instructions: [...withdraw(account, stake, chain.deployment().payment_resource), callMethodWs(chain.deployment().hub, "join", [cbor.uint(n), cbor.text(name), bytes32(seal), { ws: 0 }])],
     inputs: [playerSubstate(name), ...(exists ? [writes(roundSubstate(n))] : [])],
   }),
   reveal: ({ round: n, name, guess, salt }) => ({
@@ -142,14 +143,16 @@ export const calls = {
   }),
 };
 
-/** The faucet's state, read from the indexer: [vault, receipts, amount, per_epoch, epoch, claims_in_epoch]. */
+/** A faucet's state, read from the indexer: [vault or CHIP, receipts, amount, per_epoch, epoch, claims_in_epoch]. The
+ *  testnet's faucet pays tTARI from a vault; mainnet's mints play chips (`chips`, its CHIP resource), so it never runs dry. */
 export async function faucetState(faucet) {
   const s = (await indexer(`/substates/${faucet}`))?.state?.up?.substate?.Component?.body?.state;
   if (!Array.isArray(s) || s.length !== 6) throw new Error(`${faucet} is not an Ootlebook faucet`);
-  const vault = (await indexer(`/substates/vault_${hexOf(s[0])}`))?.state?.up?.substate?.Vault;
+  const chips = s[0]?.tag === 131 ? `resource_${hexOf(s[0])}` : null;
+  const vault = chips ? null : (await indexer(`/substates/vault_${hexOf(s[0])}`))?.state?.up?.substate?.Vault;
   return {
-    receipts: hexOf(s[1]), amount: Number(s[2]), perEpoch: Number(s[3]), epoch: Number(s[4]), claimsInEpoch: Number(s[5]),
-    balance: Number(vault?.resource_container?.Stealth?.revealed_amount ?? 0),
+    chips, receipts: hexOf(s[1]), amount: Number(s[2]), perEpoch: Number(s[3]), epoch: Number(s[4]), claimsInEpoch: Number(s[5]),
+    balance: chips ? Infinity : Number(vault?.resource_container?.Stealth?.revealed_amount ?? 0),
   };
 }
 

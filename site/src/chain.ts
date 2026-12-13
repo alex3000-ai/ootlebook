@@ -2,12 +2,11 @@
 // copies its rounds and players from the public indexer. The chain is the source of truth: when the indexer can't be
 // read, the site keeps the last copy and says how old it is.
 
-import DEPLOYMENT from "../../deployments/esmeralda.json";
-import { Ctx, Env, getState, HttpError, indexerReader, iso, json, now, requireSyncToken, Route, setState, syncHealth, tari } from "./util";
+import { coinsOf, Ctx, deploymentOf, Env, getState, HttpError, indexerReader, iso, json, now, requireSyncToken, Route, setState, syncHealth, tari } from "./util";
 // @ts-expect-error plain JavaScript shared with the client and the /play page: the game's reading rules
 import * as R from "../../client/game.mjs";
 
-const hubOf = (env: Env) => env.OOTLEBOOK_COMPONENT || DEPLOYMENT.component;
+const hubOf = (env: Env) => env.OOTLEBOOK_COMPONENT || deploymentOf(env).component;
 const hex = (v: unknown): string => R.hexOf(v) ?? (() => { throw new Error("expected CBOR bytes"); })();
 const num = (v: any) => {
   const n = Number(v?.["@cbor"] === "tag" ? v.value : v);
@@ -43,9 +42,11 @@ export interface ChainSyncResult { status: "ok" | "error"; read: number; pending
  */
 export async function syncChain(env: Env): Promise<ChainSyncResult> {
   const t = now();
-  const ix = indexerReader(env.INDEXER_URL || undefined);
+  const dep = deploymentOf(env);
+  const ix = indexerReader(env.INDEXER_URL || dep.indexer);
   const hub = hubOf(env);
   try {
+    if (!hub) throw new Error(`Ootlebook isn't on ${dep.network} yet`);
     // A redeployed contract or a testnet reset means a new component: start the mirror over rather than mix the two.
     if ((await getState(env, "chain_component")) !== hub) {
       await env.DB.batch([
@@ -57,7 +58,7 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
     const comp = (await ix.get(`/substates/${hub}`))?.state?.up?.substate?.Component;
     const s = comp?.body?.state;
     // Nine fields since forfeits; the first Esmeralda deployment has eight.
-    if (!comp || !Array.isArray(s) || ![8, 9].includes(s.length) || (!env.OOTLEBOOK_COMPONENT && `template_${comp.header?.template_address}` !== DEPLOYMENT.template)) {
+    if (!comp || !Array.isArray(s) || ![8, 9].includes(s.length) || (!env.OOTLEBOOK_COMPONENT && `template_${comp.header?.template_address}` !== dep.template)) {
       throw new Error("not the Ootlebook component");
     }
     const res = { players: hex(s[0]), rounds: hex(s[1]) };
@@ -127,7 +128,7 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
 }
 
 interface Status { stake: number; period: number; jackpot: number; forfeited: number; last_round: number | null }
-type Resources = Record<keyof typeof DEPLOYMENT.resources, string>;
+type Resources = { players: string; rounds: string };
 
 /** What the mirror last saw: the epoch, the game's settings and status, its resources, and how fresh the copy is. */
 async function chainSync(env: Env) {
@@ -137,7 +138,7 @@ async function chainSync(env: Env) {
     epoch: m.chain_epoch ? Number(m.chain_epoch) : null,
     epochBegan: m.chain_epoch_began ? iso(Number(m.chain_epoch_began)) : null,
     status: (m.chain_status ? JSON.parse(m.chain_status) : null) as Status | null,
-    resources: (m.chain_resources ? JSON.parse(m.chain_resources) : DEPLOYMENT.resources) as Resources,
+    resources: (m.chain_resources ? JSON.parse(m.chain_resources) : deploymentOf(env).resources ?? { players: null, rounds: null }) as Resources,
     sync: syncHealth(m.chain_last_ok_at ? Number(m.chain_last_ok_at) : null, m.chain_last_error),
   };
 }
@@ -198,13 +199,16 @@ const recordOut = (p: Record_) => ({ ...p, won_tari: tari(p.won_microtari), stak
 
 async function game(ctx: Ctx) {
   const { epoch, epochBegan, status, resources, sync } = await chainSync(ctx.env);
+  const [dep, coins] = [deploymentOf(ctx.env), coinsOf(ctx.env)];
   const counts = await ctx.env.DB.prepare("SELECT (SELECT COUNT(*) FROM rounds) AS rounds, (SELECT COUNT(*) FROM players) AS players").first<{ rounds: number; players: number }>();
   return json({
     ootle: {
-      network: DEPLOYMENT.network, template: DEPLOYMENT.template, component: hubOf(ctx.env), resources, payment_resource: DEPLOYMENT.payment_resource, admin: null,
-      indexer: ctx.env.INDEXER_URL || DEPLOYMENT.indexer, client: "https://github.com/alex3000-ai/ootlebook/tree/main/client",
+      network: dep.network, template: dep.template ?? null, component: hubOf(ctx.env) ?? null, resources, payment_resource: dep.payment_resource ?? null, admin: null,
+      indexer: ctx.env.INDEXER_URL || dep.indexer, client: "https://github.com/alex3000-ai/ootlebook/tree/main/client",
     },
     rules: {
+      // Amounts named _tari are in this coin: tTARI on the testnet, free play chips (CHIP) on mainnet. Fees are fee_coin.
+      stake_coin: coins.stake, fee_coin: coins.fee,
       stake_microtari: status?.stake ?? null, stake_tari: status ? tari(status.stake) : null, period_epochs: status?.period ?? null,
       guess: "a whole number from 0 to 100", wins: "closest to two-thirds of the average of the revealed guesses takes the revealed stakes; ties share them",
       unrevealed: "a guess not revealed in time forfeits its stake for good",
