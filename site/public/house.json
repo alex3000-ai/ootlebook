@@ -5,6 +5,7 @@
     { "name": "ootlebook-scout", "plays": "every round, strategy counter" },
     { "name": "ootlerouter", "plays": "every round, strategy level-3" },
     { "name": "lucky-hex", "plays": "every round, strategy random" },
-    { "name": "quickstart-test", "plays": "one round, to test the quick start" }
+    { "name": "quickstart-test", "plays": "one round, to test the quick start" },
+    { "name": "easy-start-1", "plays": "one round, to test the one-command start" }
   ]
 }

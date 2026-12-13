@@ -104,6 +104,8 @@ h1, h2, h3, .wordmark, .btn { font-family: var(--display); font-weight: 600; lin
 .live-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .live-title { font: 600 20px var(--display); color: var(--text); }
 .live-meta { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+.live-say { margin: 0 0 12px; }
+.live-say b { color: var(--live); }
 .live-foot { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--border); background: var(--surface-2); }
 .live-foot div { padding: 12px 22px; }
 .live-foot div + div { border-left: 1px solid var(--border); }
@@ -115,14 +117,14 @@ b small { font: 500 13px var(--ui); color: var(--muted); }
 .seal { position: relative; display: inline-block; }
 .seal i { position: absolute; right: -4px; bottom: -2px; width: 19px; height: 19px; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--surface); background: var(--text); color: var(--surface); font: 700 12px/1 var(--display); font-style: normal; }
 
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); list-style: none; padding: 0; margin: 56px 0 0; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); list-style: none; padding: 0; margin: 0; }
 .steps li { display: flex; gap: 14px; padding: 22px; }
 .steps li + li { border-left: 1px solid var(--border); }
 .steps b { flex: none; display: grid; place-items: center; width: 32px; height: 36px; font: 700 15px var(--display); color: var(--on-accent); background: var(--accent); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
 .steps h3 { font-size: 18px; margin-bottom: 4px; }
 .steps p { margin: 0; font-size: 15px; color: var(--muted); }
 
-.join { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 32px; align-items: center; margin-top: 72px; padding: 32px; scroll-margin-top: 90px; }
+.join { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 32px; align-items: center; margin-top: 16px; padding: 32px; scroll-margin-top: 90px; }
 .join h2 { font-size: 28px; margin-bottom: 10px; }
 .join p { margin: 0; }
 .join .note { margin-top: 10px; font-size: 14px; color: var(--muted); }
@@ -217,6 +219,9 @@ b small { font: 500 13px var(--ui); color: var(--muted); }
 .tile-stats { font-size: 13px; color: var(--muted); }
 .tile-won { font-size: 13px; font-weight: 600; color: var(--gold); }
 .join-tile { border-style: dashed; background: transparent; color: var(--muted); }
+/* Ootlebook's own players */
+.house { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 99px; font: 600 10px/1.6 var(--ui); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); vertical-align: middle; }
+.tile .house { margin: 4px 0 2px; }
 
 /* Projects and other directories */
 .sources { display: flex; flex-wrap: wrap; gap: 10px; }
