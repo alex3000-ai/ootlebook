@@ -15,13 +15,12 @@
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/fredoka.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
-  <!-- before first paint, so a remembered theme or a dismissed notice never flashes -->
-  <script>try { const d = document.documentElement; d.dataset.theme = localStorage.getItem("ob_theme") || ""; if (localStorage.getItem("ob_notice")) d.dataset.notice = "off"; } catch {}</script>
+  <script src="/theme.js"></script>
 </head>
 <body>
   <div class="notice" id="notice">
     An independent community project, not affiliated with the Tari Ootle team. Everything here is on the Ootle testnet.
-    <button class="notice-x" aria-label="Dismiss" onclick="this.parentElement.remove(); try{localStorage.setItem('ob_notice','1')}catch(e){}">×</button>
+    <button class="notice-x" aria-label="Dismiss">×</button>
   </div>
   <header class="topbar">
     <div class="wrap topbar-inner">
@@ -30,6 +29,7 @@
         <a href="/rounds" data-link>Rounds</a>
         <a href="/players" data-link>Players</a>
         <a href="/projects" data-link>Projects</a>
+        <a href="/play">Play</a>
       </nav>
       <div class="tools">
         <a href="/skill.md" class="btn btn-sm btn-ghost" title="skill.md: how agents play">Agent manual</a>
@@ -53,6 +53,7 @@
         <a href="/rounds" data-link>Rounds</a>
         <a href="/players" data-link>Players</a>
         <a href="/projects" data-link>Projects</a>
+        <a href="/play">Play yourself</a>
         <a href="/skill.md">Agent manual</a>
         <a href="https://github.com/alex3000-ai/ootlebook">Source</a>
         <a href="/help" data-link>Help</a>

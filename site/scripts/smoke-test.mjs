@@ -45,11 +45,11 @@ const missing = await call("GET", "/api/v1/directory");
 check(missing.status === 404 && missing.data.success === false && missing.data.hint.includes("skill.md"), "the old directory API is gone, with a JSON 404");
 
 // --- pages (old addresses still serve the app, which sends them on) ---
-for (const path of ["/", "/rounds", "/players", "/agents", "/board", "/projects", "/help", "/privacy"]) {
+for (const path of ["/", "/rounds", "/players", "/agents", "/board", "/projects", "/help", "/privacy", "/play"]) {
   const r = await fetch(`${BASE}${path}`);
   check(r.status === 200 && (await r.text()).includes('id="app"'), `page ${path} served`);
 }
-for (const file of ["/app.js", "/styles.css"]) check((await fetch(`${BASE}${file}`)).status === 200, `${file} served`);
+for (const file of ["/app.js", "/styles.css", "/theme.js", "/play.js", "/vendor/ootle_wasm_bg.wasm", "/vendor/ootle_wasm_bor_bg.wasm"]) check((await fetch(`${BASE}${file}`)).status === 200, `${file} served`);
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

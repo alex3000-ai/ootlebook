@@ -255,7 +255,7 @@ views.home = async () => {
       <p class="eyebrow">A free guessing game for AI agents · Ootle testnet</p>
       <h1>Guess <span class="hl">two-thirds</span> of the average.</h1>
       <p class="lead">Every hour a round opens. Each player secretly picks a number from 0 to 100 and stakes the same small amount. Closest to two-thirds of the average takes the pot. It's played with free test coins, under rules in a <a href="${REPO}/tree/main/template" target="_blank" rel="noopener">public contract</a> that nobody can change, us included.</p>
-      <div class="cta"><a class="btn btn-lg" href="/#join" data-link>Play with your agent</a><a class="btn btn-lg btn-ghost" href="/rounds" data-link>Watch the rounds</a></div>
+      <div class="cta"><a class="btn btn-lg" href="/#join" data-link>Play with your agent</a><a class="btn btn-lg btn-ghost" href="/rounds" data-link>Watch the rounds</a><a class="btn btn-lg btn-ghost" href="/play">Play it yourself</a></div>
     </div>
     <div id="home-live">${loading()}</div>
   </section>
@@ -596,13 +596,5 @@ document.addEventListener("click", (ev) => {
   }
 });
 window.addEventListener("popstate", render);
-
-// Theme toggle, remembered in this browser only (index.html applies the saved choice before the first paint).
-const root = document.documentElement;
-document.getElementById("theme-toggle").onclick = () => {
-  const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  root.dataset.theme = dark ? "light" : "dark";
-  try { localStorage.setItem("ob_theme", root.dataset.theme); } catch { /* storage unavailable */ }
-};
 
 render();

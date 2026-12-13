@@ -4,6 +4,7 @@ import { projectRoutes, syncProjects } from "./projects";
 import { heartbeatMd, skillMd } from "./skill";
 import { sourceRoutes, syncSources } from "./sources";
 import { Ctx, Env, errorResponse, HttpError, json } from "./util";
+import DEPLOYMENT from "../../deployments/esmeralda.json";
 
 // Every route is a public read of mirrored chain data (or an operator sync). Ootlebook stores nothing of its own.
 const compiled = [...chainRoutes, ...projectRoutes, ...sourceRoutes].map(([method, path, handler]) => {
@@ -17,6 +18,13 @@ const CORS = {
   "access-control-allow-methods": "GET, POST, OPTIONS",
   "access-control-allow-headers": "content-type, x-sync-token",
 };
+
+// Pages run only this site's own scripts and reach only this site and the Esmeralda indexer: /play holds a key in the
+// page, so nothing else may run there (the wasm flag is for Tari's signing code, which is our own file).
+const CSP = [
+  "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "font-src 'self'", "img-src 'self' data: https:",
+  `connect-src 'self' ${new URL(DEPLOYMENT.indexer).origin}`, "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join("; ");
 
 async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname.replace(/^\/api\/v1/, "").replace(/\/+$/, "") || "/";
@@ -68,12 +76,12 @@ export default {
       return Response.redirect(`https://ootlebook.com${url.pathname}${url.search}`, 301);
     }
 
-    const res = await route(req, env, url);
-    if (url.hostname !== "ootlebook.com") return res;
+    const routed = await route(req, env, url);
+    const res = new Response(routed.body, routed); // a fetched response's headers are read-only
+    if (routed.headers.get("content-type")?.startsWith("text/html")) res.headers.set("content-security-policy", CSP);
     // Browsers that have seen the site once use only HTTPS for a year.
-    const secured = new Response(res.body, res);
-    secured.headers.set("strict-transport-security", "max-age=31536000");
-    return secured;
+    if (url.hostname === "ootlebook.com") res.headers.set("strict-transport-security", "max-age=31536000");
+    return res;
   },
 
   // Two cron slots, each its own invocation with its own 50-subrequest budget (Workers free plan): the Ootlebook

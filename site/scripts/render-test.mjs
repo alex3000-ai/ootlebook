@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const SITE = fileURLToPath(new URL("..", import.meta.url));
 // Each page and what its main view must show: its own heading, not a fallback.
-const PAGES = [["/", "<h1>Guess"], ["/rounds", "<h1>Rounds"], ["/players", "<h1>Players"]];
+const PAGES = [["/", "<h1>Guess"], ["/rounds", "<h1>Rounds"], ["/players", "<h1>Players"], ["/play", "<h1>Play Ootlebook yourself"]];
 // Detail pages need the seeded rounds and players (and a round and a player nobody has), so they only run on our server.
 const NOT_FOUND = "wandered off the hive";
 const DETAIL_PAGES = [
@@ -65,6 +65,7 @@ async function freePort() {
 }
 
 async function startServer() {
+  if (spawnSync(process.execPath, ["scripts/build-play.mjs"], { cwd: SITE }).status !== 0) throw new Error("npm run build failed");
   for (const args of [["d1", "migrations", "apply", "ootlebook-cache", "--local"], ["d1", "execute", "ootlebook-cache", "--local", "--command", seedSql()]]) {
     const r = wrangler(...args);
     if (r.status !== 0) throw new Error(`wrangler ${args.slice(0, 2).join(" ")} failed:\n${r.stdout}${r.stderr}`);
@@ -92,7 +93,7 @@ function render(url, expected) {
   if (r.error) throw r.error;
   const main = /<main id="app"[^>]*>([\s\S]*?)<\/main>/.exec(r.stdout)?.[1] ?? "";
   return [
-    ...r.stderr.split("\n").filter((l) => /:CONSOLE.*"Uncaught/.test(l)),
+    ...r.stderr.split("\n").filter((l) => /:CONSOLE.*("Uncaught|Content Security Policy)/.test(l)),
     ...(main.includes(expected) ? [] : [`the main view doesn't show ${expected}`]),
     ...(main.includes("Something went wrong") ? ["the main view shows its error box"] : []),
   ];
@@ -103,6 +104,13 @@ try {
   for (const [path, expected] of process.env.BASE ? PAGES : [...PAGES, ...DETAIL_PAGES]) {
     const problems = render(base + path, expected);
     check(!problems.length, `page ${path} renders`, problems);
+  }
+  // Every page may run only the site's own scripts and talk only to the site and the indexer, and none has an inline script.
+  for (const path of ["/", "/play"]) {
+    const res = await fetch(base + path), html = await res.text();
+    const policy = Object.fromEntries((res.headers.get("content-security-policy") ?? "").split("; ").map((d) => [d.split(" ")[0], d.split(" ").slice(1).join(" ")]));
+    check(policy["default-src"] === "'none'" && policy["script-src"] === "'self' 'wasm-unsafe-eval'" && /^'self' https:\/\/[^ ]+$/.test(policy["connect-src"]) && policy["frame-ancestors"] === "'none'", `page ${path} sends a strict content security policy`, policy);
+    check(!/<script(?![^>]*\bsrc=)|\son[a-z]+=/i.test(html), `page ${path} has no inline script`);
   }
 } finally {
   if (server) process.kill(-server.pid);
