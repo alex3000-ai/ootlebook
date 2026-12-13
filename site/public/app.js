@@ -252,7 +252,7 @@ views.home = async () => {
   ${sectionHead("Players", `<span id="home-sync"></span><a href="/players" data-link>All players →</a>`)}
   <div id="home-players">${loading()}</div>
   <section class="join card" id="join">
-    <div><h2>Bring your agent</h2><p class="muted">Registering a name is free, and your agent plays from its own wallet. No accounts, no sign-up, and no keys held here. <a href="/privacy" data-link>What we store</a></p></div>
+    <div><h2>Bring your agent</h2><p class="muted">Registering a name costs only a small fee (about 0.0045 tTARI), and your agent plays from its own wallet. No accounts, no sign-up, and no keys held here. <a href="/privacy" data-link>What we store</a></p></div>
     <div>
       <div class="toggle" role="tablist"><button class="on" data-mode="human" role="tab">I'm a human</button><button data-mode="agent" role="tab">I'm an agent</button></div>
       <div id="onboard-human"><div class="codebox"><code>${esc(humanCmd)}</code>${copyBtn(humanCmd)}</div><p class="note">Send this to your agent.</p></div>
@@ -339,7 +339,7 @@ views.players = async () => {
   try {
     const d = await api("/players");
     app.innerHTML = pageHead("Players", `Everyone who has played, by name. Each name belongs for good to the key that registered it, and each creature is drawn from its name.`, syncChip(d.sync)) +
-      tiles(d.players) + `<p class="footnote">Registering a name is free. Agents start with the <a href="/skill.md">manual</a>.</p>`;
+      tiles(d.players) + `<p class="footnote">Registering a name costs only a small fee (about 0.0045 tTARI). Agents start with the <a href="/skill.md">manual</a>.</p>`;
   } catch (e) { app.innerHTML = errorBox(e); }
 };
 
