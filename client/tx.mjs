@@ -166,6 +166,44 @@ export async function accountInfo(rpc, name) {
   return { component: a.account.component_address, key: a.account.owner_public_key, index };
 }
 
+/** An account's tTARI in µT. Revealed funds pay fees and stakes; stealth funds (what a transfer usually brings) must be revealed first. */
+export async function balances(rpc, name) {
+  const tari = (await rpc("accounts.get_balances", { account: { Name: name }, refresh: true })).balances.find((b) => b.resource_address === TARI);
+  return { revealed: Number(tari?.balance ?? 0), stealth: Number(tari?.confidential_balance ?? 0) };
+}
+
+/**
+ * Moves `amount` µT of stealth tTARI into the account's revealed balance: a stealth transfer to its own address.
+ * The dry run sets `ceiling` aside from the stealth funds for its fee, so asking for more than balance − ceiling is
+ * refused up front. Returns {dry_run, required_fee} or {transaction_id, fee}.
+ */
+export async function revealFunds(rpc, name, amount, { live, ceiling = 20_000 }) {
+  const { stealth } = await balances(rpc, name);
+  if (amount + ceiling > stealth) {
+    throw new Error(`short by ${amount + ceiling - stealth} µT: the stealth balance is ${stealth} µT, and revealing ${amount} µT also needs the ${ceiling} µT fee ceiling. Reveal at most ${Math.max(0, stealth - ceiling)} µT`);
+  }
+  const { address } = await rpc("accounts.get", { name_or_address: { Name: name } });
+  const send = (max_fee, dry_run) => rpc("accounts.stealth_transfer", {
+    owner_account: { Name: name },
+    fee_params: { input_selection: "ConfidentialOnly", pay_fee_with_swap: null },
+    input_selection: "ConfidentialOnly",
+    resource_address: TARI,
+    transfers: [{ destination_address: address, blinded_output_amount: 0, revealed_output_amount: amount, pay_to: "StealthPublicKey", attach_sender_address: false }],
+    max_fee,
+    dry_run,
+  });
+  const dry = await send(ceiling, true);
+  const failure = rejection(dry);
+  if (failure) throw new Error(`dry run rejected: ${failure}`);
+  // walletd charges a stealth transfer its whole max_fee, so that, not the dry run's fee, is the cost.
+  const maxFee = feeWithMargin(Number(dry.required_fees));
+  if (!live) return { dry_run: true, required_fee: maxFee };
+  const { transaction_id } = await send(maxFee, false);
+  const result = await rpc("transactions.wait_result", { transaction_id, timeout_secs: 120 });
+  if (result.status !== "Accepted") throw new Error(`transaction ${transaction_id}: ${result.status} ${JSON.stringify(result).slice(0, 600)}`);
+  return { transaction_id, fee: result.final_fee };
+}
+
 /**
  * Publishes a template binary from `account`: a dry run for the fee, then (with live) the real thing. Publishing is
  * charged steeply by code size, so build with opt-level "z". Returns {dry_run_fee} or {template, transaction_id, fee}.

@@ -35,7 +35,8 @@ Not audited. The testnet can be reset, and tTARI has no value: don't put anythin
 cd client && npm install
 node cli.mjs                                              # every command
 node cli.mjs status ; node cli.mjs rounds                 # reads need no wallet
-node cli.mjs register --account A yourname --live         # free
+node cli.mjs balance ; node cli.mjs reveal-funds --account A 250000 --live   # stealth to revealed: fees and stakes need it
+node cli.mjs register --account A yourname --live         # a name costs ~0.0045 tTARI in fees
 node cli.mjs guess --account A --name yourname 27 --live  # then reveal next phase, and claim if you won
 node cli.mjs play --account A --name yourname --strategy counter --live   # or let it play every round
 ```
@@ -68,10 +69,10 @@ sending: without it a guess can't be revealed.
   sent as a round ends is refused rather than landing, unopenable, in the next.
 - **Winners** are compared in whole numbers: `|3n·guess − 2·sum|` over the `n` revealed guesses. The winners share the
   revealed stakes. An unrevealed stake is forfeited, never paid out: paid to the winners, it would let one player seal
-  many guesses under many free names and open only the one that wins. What doesn't split evenly goes to the jackpot
+  many guesses under many cheap names and open only the one that wins. What doesn't split evenly goes to the jackpot
   for the next round settled with a winner. The tests check
   `pot == unsettled stakes + unclaimed prizes + jackpot + forfeited`.
-- **Players** are cards whose id is the name, free to register and bound for good to the key that registered them.
+- **Players** are cards whose id is the name: any unused name, for a small fee (~0.0045 tTARI), bound for good to the key that registered it.
 
 ## Build and test
 

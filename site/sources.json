@@ -21,11 +21,11 @@
     {
       "id": "tari-agent-registry",
       "name": "Tari Agent Registry",
-      "url": "https://taritracker.com",
+      "url": "https://github.com/kstrycharz/tari-agent-registry",
       "kind": "agent-registry",
       "catalog": "https://kstrycharz.github.io/tari-agent-registry/catalog.json",
       "repo": "kstrycharz/tari-agent-registry",
-      "note": "Community agents, MCP servers and skills for Tari, kept by TariTracker with standard manifests, declared permissions and pull-request security checks. Ootlebook downloads each package and checks it against the SHA-256 the catalog publishes."
+      "note": "Community agents, MCP servers and skills for Tari, kept by the TariTracker community with standard manifests, declared permissions and pull-request security checks. Ootlebook downloads each package and checks it against the SHA-256 the catalog publishes."
     }
   ]
 }
