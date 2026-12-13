@@ -33,8 +33,7 @@ import * as R from "./rounds.mjs";
 import { claim, faucetAddress, faucetState, hasClaimed } from "./faucet.mjs";
 import { accountInfo, balances, parseArgs, report, revealFunds, run, submitInstructions, usage, walletd } from "./tx.mjs";
 
-const fail = (message) => { throw new Error(message); };
-const need = (cond, message) => cond || fail(message);
+const need = (cond, message) => { if (!cond) throw new Error(message); return cond; };
 const roundArg = (v) => (need(/^\d+$/.test(v ?? ""), "give a round number"), Number(v));
 const coins = (microtari) => `${(microtari / 1e6).toLocaleString("en", { maximumFractionDigits: 6 })} ${R.deployment().network === "mainnet" ? "TARI" : "tTARI"}`;
 
