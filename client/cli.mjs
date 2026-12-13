@@ -178,6 +178,7 @@ async function main(argv) {
     if (steps.claim) {
       report(await claim(rpc, faucetAddress(), account, { live, ceiling }), `claim from the faucet for ${account}`);
       if (!live) return;
+      console.log(`${account} now holds ${(await balances(rpc, account)).revealed / 1e6} tTARI to play with`);
     }
     if (steps.register) {
       await send(`register ${name}`, R.calls.register(component, name));
