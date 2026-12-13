@@ -333,3 +333,9 @@ b small { font: 500 13px var(--ui); color: var(--muted); }
 .play-problem { margin: 0; color: var(--danger); }
 .linklike { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 .linklike:hover { text-decoration: underline; text-underline-offset: 3px; }
+.words { margin: 20px 0 8px; }
+.words h2 { margin-top: 0; }
+.words dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.words dt { font-weight: 600; }
+.words dd { margin: 0; }
+@media (max-width: 560px) { .words dl { grid-template-columns: 1fr; gap: 2px; } .words dd { margin-bottom: 8px; } }
