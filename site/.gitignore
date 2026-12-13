@@ -4,3 +4,5 @@ node_modules/
 *.log
 .sync-token
 OPERATOR.md
+public/play.js
+public/vendor/
