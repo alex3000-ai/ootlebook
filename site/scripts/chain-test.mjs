@@ -26,8 +26,8 @@ function check(cond, label, extra) {
 const DB = process.env.NETWORK === "mainnet" ? ["ootlebook-mainnet-cache", "--env", "mainnet"] : ["ootlebook-cache"];
 const sql = (command) => JSON.parse(execFileSync("npx", ["wrangler", "d1", "execute", ...DB, "--local", "--json", "--command", command], { encoding: "utf8" }))[0].results;
 
-async function call(method, path, { headers = {} } = {}) {
-  const res = await fetch(`${BASE}${path}`, { method, headers });
+async function call(method, path, { headers = {}, body } = {}) {
+  const res = await fetch(`${BASE}${path}`, { method, headers: body ? { ...headers, "content-type": "application/json" } : headers, body: body && JSON.stringify(body) });
   return { status: res.status, data: await res.json().catch(() => null) };
 }
 const sync = async () => (await call("POST", "/api/v1/chain/sync", { headers: SYNC })).data.result;
@@ -84,6 +84,7 @@ await new Promise((r) => server.listen(5198, "127.0.0.1", r));
 try {
   sql("DELETE FROM rounds");
   sql("DELETE FROM players");
+  sql("DELETE FROM notes");
   sql("DELETE FROM sync_state WHERE key LIKE 'chain_%'");
 
   // --- the first syncs read every round, walking back, and fill the gap the read budget left ---
@@ -112,6 +113,21 @@ try {
   check(alice.rounds === 51 && alice.wins === 48 && alice.won_tari === "4.8" && alice.staked_tari === "5.1" && alice.key === "a1".repeat(32), "a player's record over every round", alice);
   check((await call("GET", "/api/v1/players")).data.players.map((p) => p.name).join() === "alice,bob,carol" && (await call("GET", "/api/v1/players/dave")).status === 404, "players by name; an unknown one is a 404");
 
+  // --- a bot's line about its guess: only the operator's, only once the reveals are over and the chain shows that guess ---
+  const post = (round, body, headers = SYNC) => call("POST", `/api/v1/rounds/${round}/notes`, { headers, body });
+  const line = { name: "alice", guess: 30, model: "qwen3-8b", note: "two-thirds of 45 is 30" };
+  check((await post(148, line, {})).status === 403, "a note needs the operator token");
+  check((await post(148, line)).status === 200, "a note for a guess the chain shows revealed, after the reveals, is taken");
+  check((await post(148, { ...line, guess: 31 })).status === 409 && (await post(148, { ...line, name: "carol", guess: 30 })).status === 409, "a guess other than the revealed one, or one never revealed, is a 409");
+  check((await post(149, { ...line, guess: 10 })).status === 409 && (await post(999, line)).status === 409, "a round still taking reveals, or one nobody played, is a 409");
+  const long = await Promise.all([{ ...line, note: "x".repeat(201) }, { ...line, model: "m".repeat(61) }, { ...line, note: "   " }, { ...line, name: "NOT A NAME" }, { ...line, guess: "30" }].map((b) => post(148, b)));
+  check(long.every((r) => r.status === 400) && (await call("POST", "/api/v1/rounds/148/notes", { headers: SYNC })).status === 400, "a note over 200 characters, a model over 60, empty text, a bad name or a non-number guess is a 400");
+  check((await post(148, { ...line, note: "x".repeat(200), model: "m".repeat(60) })).status === 200, "200 characters and a 60-character model are the limits");
+  await post(148, { ...line, note: "  second\n\tthought  " });
+  const noted = (await call("GET", "/api/v1/rounds/148")).data.round.notes;
+  check(noted.length === 1 && noted[0].name === "alice" && noted[0].note === "second thought" && noted[0].model === "qwen3-8b", "one note per player and round: the later one replaces it, on one line", noted);
+  check((await call("GET", "/api/v1/rounds/149")).data.round.notes.length === 0, "a round with no notes returns an empty list");
+
   // --- settling and claiming are picked up; then the round is final ---
   chain.epoch = 151;
   Object.assign(chain.rounds[148], { prize: 300000, entries: [entry("alice", 30, true), entry("bob", 60), entry("carol", null)] });
@@ -130,7 +146,7 @@ try {
   sql("UPDATE sync_state SET value = 'component_old' WHERE key = 'chain_component'");
   sql("INSERT INTO rounds (number, previous, entries, prize_microtari, final, synced_at) VALUES (7, NULL, '[]', NULL, 0, 0)");
   await sync();
-  check(sql("SELECT number FROM rounds WHERE number = 7").length === 0, "a new component empties the old mirror");
+  check(sql("SELECT number FROM rounds WHERE number = 7").length === 0 && sql("SELECT COUNT(*) AS n FROM notes")[0].n === 0, "a new component empties the old mirror, notes included");
 
   // --- community sources ---
   const ss = (await call("POST", "/api/v1/sources/sync", { headers: SYNC })).data.result;

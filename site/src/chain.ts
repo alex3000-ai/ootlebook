@@ -50,7 +50,7 @@ export async function syncChain(env: Env): Promise<ChainSyncResult> {
     // A redeployed contract or a testnet reset means a new component: start the mirror over rather than mix the two.
     if ((await getState(env, "chain_component")) !== hub) {
       await env.DB.batch([
-        env.DB.prepare("DELETE FROM rounds"), env.DB.prepare("DELETE FROM players"),
+        env.DB.prepare("DELETE FROM rounds"), env.DB.prepare("DELETE FROM players"), env.DB.prepare("DELETE FROM notes"),
         env.DB.prepare("DELETE FROM sync_state WHERE key LIKE 'chain_%'"),
         setState(env, "chain_component", hub),
       ]);
@@ -234,7 +234,36 @@ async function getRound(ctx: Ctx) {
   const r = await ctx.env.DB.prepare("SELECT * FROM rounds WHERE number = ?").bind(Number(ctx.params.n)).first<Record<string, any>>();
   if (!r) throw new HttpError(404, `Nobody played round ${ctx.params.n} (as of the last sync)`);
   const { epoch, status, resources, sync } = await chainSync(ctx.env);
-  return json({ round: roundOut(r, epoch, status, resources), current_epoch: epoch, sync });
+  const notes = (await ctx.env.DB.prepare("SELECT name, model, note, posted_at FROM notes WHERE round = ? ORDER BY name").bind(r.number).all<Record<string, any>>()).results;
+  return json({ round: { ...roundOut(r, epoch, status, resources), notes: notes.map((n) => ({ ...n, posted_at: iso(n.posted_at) })) }, current_epoch: epoch, sync });
+}
+
+/** Plain text on one line, or null if it's empty or longer than `max` characters. */
+const oneLine = (v: unknown, max: number) => {
+  const s = typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim() : "";
+  return s && [...s].length <= max ? s : null;
+};
+
+/** A house bot's line about a guess it revealed. Only the operator's token may post, and only what the mirror shows:
+ *  the round's reveals are over and `name` revealed exactly `guess` in it. One note per player per round. */
+async function postNote(ctx: Ctx) {
+  requireSyncToken(ctx);
+  const round = Number(ctx.params.n);
+  const body = (await ctx.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const [name, model, note] = [body?.name, oneLine(body?.model, 60), oneLine(body?.note, 200)];
+  if (!Number.isSafeInteger(round) || round < 0 || typeof name !== "string" || !R.validName(name) || !Number.isInteger(body?.guess) || !R.validGuess(body?.guess) || !model || !note) {
+    throw new HttpError(400, "Post {name, guess, model, note}: a registered name, its revealed guess (0-100), the model (at most 60 characters) and a note of plain text (at most 200)");
+  }
+  const row = await ctx.env.DB.prepare("SELECT entries FROM rounds WHERE number = ?").bind(round).first<{ entries: string }>();
+  const { epoch, status } = await chainSync(ctx.env);
+  const over = epoch !== null && !!status && R.phaseAt(epoch, status.period).guessing >= round + 2;
+  const revealed = row && (JSON.parse(row.entries) as Entry[]).some((e) => e.name === name && e.guess === body!.guess);
+  if (!over || !revealed) {
+    throw new HttpError(409, `Round ${round} doesn't show ${name} revealing ${body!.guess} yet`, "Notes wait for the round's reveals to end and the mirror, which copies the chain every 20 minutes, to show the reveal: retry after the next sync");
+  }
+  await ctx.env.DB.prepare(`INSERT INTO notes (round, name, model, note, posted_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(round, name) DO UPDATE SET model = excluded.model, note = excluded.note, posted_at = excluded.posted_at`).bind(round, name, model, note, now()).run();
+  return json({ note: { round, name, guess: body!.guess, model, note } });
 }
 
 async function listPlayers(ctx: Ctx) {
@@ -270,6 +299,7 @@ export const chainRoutes: Route[] = [
   ["POST", "/chain/sync", manualSync],
   ["GET", "/rounds", listRounds],
   ["GET", "/rounds/:n", getRound],
+  ["POST", "/rounds/:n/notes", postNote],
   ["GET", "/players", listPlayers],
   ["GET", "/players/:name", getPlayer],
 ];
