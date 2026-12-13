@@ -13,8 +13,6 @@ export const MAX_GUESS = 100;
 export const validName = (name) => /^[a-z0-9][a-z0-9_-]{1,31}$/.test(name ?? "");
 export const validGuess = (g) => /^\d{1,3}$/.test(String(g)) && Number(g) <= MAX_GUESS;
 
-// ---- reading the chain ----
-
 export async function indexer(path) {
   const res = await fetch(`${chain.deployment().indexer}${path}`, { headers: { accept: "application/json" } });
   if (res.status === 404) return null;
@@ -113,15 +111,11 @@ export function counterGuess(recent, me) {
   return last.size ? Math.round((2 * sum) / (3 * last.size + 1)) : 33;
 }
 
-// ---- seals and the salts that open them ----
-
 /** The seal the template checks a reveal against: Blake2b-256 of `seal_preimage` (template/src/lib.rs). */
 export function sealOf(hub, roundNumber, name, guess, salt) {
   const text = new TextEncoder().encode(`ootlebook-seal-v1|${hub}|${roundNumber}|${name}|${guess}|`);
   return hex(blake2b(Uint8Array.from([...text, ...salt]), { dkLen: 32 }));
 }
-
-// ---- writes: the instructions for each call and the substates walletd can't detect ----
 
 const hubCall = (method, args) => callMethod(chain.deployment().hub, method, args);
 const writes = (id) => ({ id, write: true });
@@ -145,8 +139,6 @@ export const calls = {
     inputs: [playerSubstate(name), writes(roundSubstate(n))],
   }),
 };
-
-// ---- the faucet ----
 
 /** The faucet's state, read from the indexer: [vault, receipts, amount, per_epoch, epoch, claims_in_epoch]. */
 export async function faucetState(faucet) {

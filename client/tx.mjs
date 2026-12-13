@@ -45,8 +45,6 @@ export async function submitInstructions(rpc, { feeAccount, feeInstructions = (m
   return { transaction_id: sent.transaction_id, fee: result.final_fee, result };
 }
 
-// ---- walletd ----
-
 /**
  * JSON-RPC to tari_ootle_walletd at WALLETD_URL (default http://127.0.0.1:5100/json_rpc), with WALLETD_TOKEN or the
  * token in WALLETD_TOKEN_FILE. With neither, it asks the daemon for a short-lived token, which only a daemon run with
@@ -143,8 +141,6 @@ export async function publishTemplate(rpc, { wasm, account, live }) {
   if (result.status !== "Accepted") throw new Error(`publish failed: ${JSON.stringify(result).slice(0, 800)}`);
   return { template: JSON.stringify(result).match(/template_[0-9a-f]{64}/)?.[0], transaction_id: sent.transaction_id, fee: result.final_fee };
 }
-
-// ---- command line ----
 
 /** Switches: flags that never take a value, so `--live "text"` leaves the text an argument. */
 const SWITCHES = new Set(["live", "all", "create-only"]);

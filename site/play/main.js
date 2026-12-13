@@ -1,7 +1,7 @@
 // The /play page: someone with no terminal plays Ootlebook on the Esmeralda testnet with a throwaway key kept in this
 // browser. The chain work is chain.js; this file is what they see and the steps it takes for them.
 
-import { R, checkNetwork, claimCoins, coins, keepSeal, newSecret, play, publicKeyOf, savedSeal, savedSeals, sealGuess, walletOf } from "./chain.js";
+import { R, checkNetwork, claimCoins, coins, keepSeal, newSecret, play, publicKeyOf, savedSeals, sealGuess, walletOf } from "./chain.js";
 
 const app = document.getElementById("app");
 const store = localStorage;
@@ -36,8 +36,6 @@ async function step(label, fn) {
 const wallet = () => walletOf(me.secret);
 const send = (call, options) => play(wallet(), me.account, call, options);
 
-// ---- the steps ----
-
 async function start() {
   me = { secret: newSecret() };
   keep();
@@ -61,8 +59,7 @@ async function sealNumber(wanted) {
   if (!R.validGuess(wanted)) throw new Error("Pick a whole number from 0 to 100.");
   const g = await R.game(), round = R.phaseAt(await R.currentEpoch(), g.period).guessing, card = await R.round(round);
   if (card?.entries.some((e) => e.name === me.name)) throw new Error("You've already guessed in this round. The next one opens within the hour.");
-  const kept = savedSeal(store, round, me.name); // an earlier try that may have landed: send that same guess again
-  await sealGuess(store, send, { account: me.account, name: me.name, guess: kept?.guess ?? wanted, round, stake: g.stake, exists: !!card });
+  await sealGuess(store, send, { account: me.account, name: me.name, guess: wanted, round, stake: g.stake, exists: !!card });
 }
 
 function download() {
@@ -88,8 +85,6 @@ async function restore(file) {
   me = { secret: f.secret, account: f.account ?? undefined, name: f.name ?? undefined, saved: true };
   keep();
 }
-
-// ---- keeping an eye on the guesses ----
 
 let ticking = false;
 /** While the page is open: shows how each guess is doing, opens guesses when it's their hour and collects winnings. */
@@ -133,8 +128,6 @@ async function progress(seal, now) {
   const target = R.target(round);
   return winner ? `${where}: <b>you won</b> ${tari(round.prize ?? 0)}, paid to your account.` : `${where}: the target was ${+target.toFixed(1)}, so not this time.`;
 }
-
-// ---- what's on the page ----
 
 const intro = () => `
   <section class="play">
@@ -191,8 +184,6 @@ function render() {
   app.innerHTML = (!me ? intro() : room()) + (busy ? `<p class="play-busy" role="status">${esc(busy)}</p>` : "") + (problem ? `<p class="play-problem" role="alert">${esc(problem)}</p>` : "");
   renderLive();
 }
-
-// ---- wiring ----
 
 const acts = {
   start: () => step("Making your key and fetching your free coins. This takes about half a minute.", start),

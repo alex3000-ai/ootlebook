@@ -24,13 +24,9 @@ export async function checkNetwork() {
   return n;
 }
 
-// ---- keys ----
-
 export const newSecret = () => hex(generateKeypair().secret_key);
 export const walletOf = (secret) => SecretKeyWallet.fromSecretKey(unhex(secret), Network.Esmeralda);
 export const publicKeyOf = async (wallet) => hex(await wallet.getPublicKey());
-
-// ---- sending ----
 
 async function post(path, body) {
   const res = await fetch(`${dep.indexer}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -66,14 +62,12 @@ export async function send(wallet, { feeInstructions, instructions, inputs }, { 
   return finished((await post("/transactions", await sign(feeWithMargin(fee), false))).transaction_id);
 }
 
-// ---- reading what a call must declare ----
-
 const vaultOf = (v) => `vault_${R.hexOf(v)}`;
 const stateOf = async (id) => (await R.indexer(`/substates/${id}`))?.state?.up?.substate?.Component?.body?.state;
 
 /** An account's TARI vault and its revealed tTARI in µT, or null before the account exists. */
 export async function coins(account) {
-  const tari = (await stateOf(account))?.[0]?.entries?.find(([resource]) => R.hexOf(resource) === "01".repeat(32));
+  const tari = (await stateOf(account))?.[0]?.entries?.find(([resource]) => R.hexOf(resource) === R.strip(TARI));
   if (!tari) return null;
   const vault = (await R.indexer(`/substates/${vaultOf(tari[1])}`))?.state?.up?.substate?.Vault?.resource_container;
   return { vault: vaultOf(tari[1]), µT: Number(vault?.Stealth?.revealed_amount ?? vault?.Fungible?.amount ?? 0) };
@@ -117,8 +111,6 @@ export async function claimCoins(wallet, options) {
   if (!account) throw new Error("the claim went through but no account appeared: ask for help with transaction " + done.id);
   return { account, fee: done.fee };
 }
-
-// ---- guesses and their salts ----
 
 const sealKey = (round, name) => `ob_seal:${dep.hub.slice(-8)}:${round}:${name}`;
 
