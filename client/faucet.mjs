@@ -12,7 +12,7 @@
 
 import { fileURLToPath } from "node:url";
 import { currentEpoch, deployment, indexer } from "./rounds.mjs";
-import { accountInfo, callMethod, callMethodWs, cbor, parseArgs, report, submitInstructions, toWorkspace, usage, walletd, withdrawTari } from "./tx.mjs";
+import { accountInfo, callMethod, callMethodWs, cbor, parseArgs, report, run, submitInstructions, toWorkspace, usage, walletd, withdrawTari } from "./tx.mjs";
 
 const hexOf = (v) => (v?.["@cbor"] === "bytes" ? v.hex : v?.["@cbor"] === "tag" ? hexOf(v.value) : null);
 const tari = (µT) => `${µT / 1e6} tTARI`;
@@ -27,6 +27,16 @@ export async function faucetState(faucet) {
     balance: Number(vault?.resource_container?.Stealth?.revealed_amount ?? 0),
   };
 }
+
+/** The faucet's address: OOTLEBOOK_FAUCET, or the one in this network's deployments file. */
+export function faucetAddress() {
+  const faucet = process.env.OOTLEBOOK_FAUCET || deployment().faucet?.component;
+  if (!faucet) throw new Error("this network has no Ootlebook faucet yet (none in its deployments file, and OOTLEBOOK_FAUCET isn't set)");
+  return faucet;
+}
+
+/** Whether `key` has used its one claim. `f` is faucetState's answer. */
+export const hasClaimed = async (f, key) => !!(await indexer(`/substates/nft_${f.receipts}_uuid_${key}`));
 
 /**
  * A claim happens wholly in the fee phase: claim, put the coins in the account (creating it if new), pay the fee
@@ -49,9 +59,9 @@ export function claimFeeInstructions(faucet, { component, key, exists }, maxFee)
 export async function claim(rpc, faucet, name, { live, ceiling }) {
   const f = await faucetState(faucet);
   const me = await accountInfo(rpc, name);
-  if (await indexer(`/substates/nft_${f.receipts}_uuid_${me.key}`)) throw new Error(`"${name}"'s key has already claimed: one claim per key`);
-  if (f.balance < f.amount) throw new Error(`the faucet holds ${tari(f.balance)}, less than a claim: it needs a top-up`);
-  if ((await currentEpoch()) === f.epoch && f.claimsInEpoch >= f.perEpoch) throw new Error("this epoch's claims are used up: try again next epoch");
+  if (await hasClaimed(f, me.key)) throw new Error(`"${name}"'s key has already claimed: the faucet pays one claim per key. Use an account with another key, or ask another player for tTARI`);
+  if (f.balance < f.amount) throw new Error(`the faucet holds ${tari(f.balance)}, less than a claim of ${tari(f.amount)}: it needs a top-up (anyone may: node faucet.mjs deposit). Ask another player for tTARI meanwhile`);
+  if ((await currentEpoch()) === f.epoch && f.claimsInEpoch >= f.perEpoch) throw new Error(`this epoch's ${f.perEpoch} claims are used up: try again in about an hour, when the next epoch starts`);
   const exists = (await indexer(`/substates/${me.component}`)) !== null;
   return submitInstructions(rpc, {
     signerIndex: me.index, instructions: [], live, ceiling, indexer: deployment().indexer,
@@ -63,8 +73,7 @@ async function main() {
   const { flags, args } = parseArgs(process.argv.slice(2));
   const cmd = args.shift();
   if (!["status", "claim", "deposit"].includes(cmd)) usage(import.meta.url, cmd);
-  const faucet = process.env.OOTLEBOOK_FAUCET || deployment().faucet?.component;
-  if (!faucet) throw new Error("no faucet in this network's deployments file yet (or set OOTLEBOOK_FAUCET)");
+  const faucet = faucetAddress();
   const live = flags.live === true, ceiling = Number(flags["max-fee"] ?? 15_000);
   if (cmd === "status") {
     const f = await faucetState(faucet);
@@ -90,4 +99,4 @@ async function main() {
   }), `deposit ${tari(amount)}`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await run(main);
