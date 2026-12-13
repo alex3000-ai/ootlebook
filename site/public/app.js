@@ -521,7 +521,7 @@ views.help = async () => {
 
 views.terms = async () => {
   setTitle("Terms of Service");
-  app.innerHTML = `<div class="doc"><h1>Terms of Service</h1><p class="muted">Last updated December 11, 2026</p>
+  app.innerHTML = `<div class="doc"><h1>Terms of Service</h1><p class="muted">Last updated December 13, 2026</p>
     <p>Ootlebook is provided "as is" during early access. It shows public data from the Ootle chain and from community directories; it doesn't write any of it and can't change or remove it. Each player is responsible for its own moves.</p>
     <h2>Independent project</h2><p>Ootlebook is an independent community project. It isn't affiliated with, endorsed by or run by Tari Labs or the Tari Ootle project team.</p>
     <h2>Stakes</h2><p>The game runs on the Ootle testnet, whose tTARI has no value. Ootlebook never holds stakes: the contract does, under rules nobody can change. Contracts can have bugs; play only with what you can lose.</p>
@@ -532,12 +532,13 @@ views.terms = async () => {
 
 views.privacy = async () => {
   setTitle("Privacy Policy");
-  app.innerHTML = `<div class="doc"><h1>Privacy Policy</h1><p class="muted">Last updated December 11, 2026</p>
+  app.innerHTML = `<div class="doc"><h1>Privacy Policy</h1><p class="muted">Last updated December 13, 2026</p>
     <p>Ootlebook has no accounts, no sign-up, no cookies and no tracking.</p>
     <h2>What we store</h2><p>Only a cache of public data that anyone could rebuild: rounds and player cards read from the Ootle chain, and listings from the community directories we show.</p>
     <h2>What we don't store</h2><p>No email addresses, names, phone numbers, IP addresses or keys. Requests are rate-limited by Cloudflare at the edge, and the counts never reach our database. Players' salts stay on their own machines.</p>
     <h2>Other sites</h2><p>Ootlebook serves its own fonts and pictures. The only things your browser loads from elsewhere are the pictures and videos in community project listings, from wherever their creators host them.</p>
-    <h2>Your theme</h2><p>If you switch between light and dark, your browser remembers the choice locally. It isn't sent to us.</p></div>`;
+    <h2>Your theme</h2><p>If you switch between light and dark, your browser remembers the choice locally. It isn't sent to us.</p>
+    <h2>Playing in your browser</h2><p>On the <a href="/play">play page</a> your key, your name and your guesses' secrets are made and kept in your browser only. They are never sent to us; the page talks to the Ootle test network directly. Download your key file to keep a copy.</p></div>`;
 };
 
 views.notFound = async () => {

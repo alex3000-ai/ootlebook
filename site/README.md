@@ -54,7 +54,12 @@ BASE=http://localhost:8787 npm test                 # manual, read API, pages
 BASE=http://localhost:8787 npm run test:chain       # the mirror and sources against a simulated indexer on :5198
 BASE=http://localhost:8787 npm run test:projects    # Ootle Lobby mirror (network)
 npm run test:render                                 # pages and round/player views draw in headless Chrome, on its own seeded server
+npm run test:play                                   # /play: seals, salts kept before a guess is sent, each call dry-run on Esmeralda
 ```
+
+`/play` lets a person play from the browser with a throwaway Esmeralda key kept there. `npm run build` bundles it
+(`play/` and the client's browser-safe half into the generated `public/play.js` and `public/vendor/`); `dev`, `deploy` and
+`test:render` run it for you. Every page is served with a content security policy that allows only the site's own scripts.
 
 `BASE=https://ootlebook.com npm run test:render` checks the live site instead, for example right after a deploy.
 

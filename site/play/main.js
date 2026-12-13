@@ -12,7 +12,7 @@ const within = (hours) => (hours <= 1 ? "within the hour" : `within about ${hour
 // What this browser keeps: { secret, account, name, saved } (saved: the key file was downloaded).
 let me = JSON.parse(store.getItem("ob_play") ?? "null");
 const keep = () => store.setItem("ob_play", JSON.stringify(me));
-let busy = "", problem = "", draft = { name: "", guess: "" }, live = { rows: [], balance: null, closes: "" };
+let busy = "", problem = "", draft = { name: "", guess: "" }, live = { rows: [], balance: null, closes: "", joined: false };
 
 const say = (e) => {
   const m = String(e?.message ?? e);
@@ -96,15 +96,19 @@ let ticking = false;
 async function tick() {
   if (ticking || busy || !me?.name || !me.account) return;
   ticking = true;
+  let changed = false;
   try {
     const g = await R.game(), epoch = await R.currentEpoch(), now = R.phaseAt(epoch, g.period);
     live.closes = within(now.ends - epoch);
+    const joined = !!(await R.round(now.guessing))?.entries.some((e) => e.name === me.name);
+    changed = joined !== live.joined;
+    live.joined = joined;
     live.balance = (await coins(me.account))?.µT ?? null;
     live.rows = [];
     for (const seal of savedSeals(store, me.name).sort((a, b) => b.round - a.round)) live.rows.push(await progress(seal, now));
   } catch (e) { live.error = say(e); }
   ticking = false;
-  renderLive();
+  if (changed) render(); else renderLive();
 }
 
 /** One guess: what happened to it, after doing whatever its round is waiting for. */
@@ -164,7 +168,7 @@ const nameStep = () => `<form class="card pad" data-act="name"><h3>Pick a name</
   <p class="muted">2 to 32 letters, numbers, - or _. Others see it next to your guesses. It costs about 0.005 tTARI.</p>
   <div class="row"><input name="name" value="${esc(draft.name)}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Your name" required><button class="btn">Register</button></div></form>`;
 
-const guessStep = () => `<form class="card pad" data-act="guess"><h3>Pick a number from 0 to 100</h3>
+const guessStep = () => live.joined ? `<div class="card pad"><h3>You're in this round</h3><p class="muted">Your guess is sealed. The next round opens ${live.closes}, and you can guess again then.</p></div>` : `<form class="card pad" data-act="guess"><h3>Pick a number from 0 to 100</h3>
   <p class="muted">If everyone picks 50, two-thirds of that is 33. Staking 0.1 tTARI; the closest to two-thirds of the average takes the pot.</p>
   <div class="row"><input name="guess" type="number" min="0" max="100" step="1" inputmode="numeric" value="${esc(draft.guess)}" aria-label="Your number" required><button class="btn">Seal my guess</button></div>
   <p class="note">Nobody can see your number until you open it, next round.</p></form>`;
