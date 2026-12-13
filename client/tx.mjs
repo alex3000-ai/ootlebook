@@ -58,11 +58,11 @@ export const withdrawTari = (account, amount) => [callMethod(account, "withdraw"
 /** Deposits the bucket the previous instruction returned into the account. */
 export const depositReturned = (account) => [toWorkspace(1), callMethodWs(account, "deposit", [{ ws: 1 }])];
 
-function unsigned({ feeAccount, maxFee, instructions, inputs, dryRun, network, maxEpoch }) {
+function unsigned({ feeInstructions, maxFee, instructions, inputs, dryRun, network, maxEpoch }) {
   return {
     V1: {
       network,
-      fee_instructions: [callMethod(feeAccount, "pay_fee", [cbor.uint(maxFee)])],
+      fee_instructions: feeInstructions(maxFee),
       instructions,
       // A string is a read-only input; {id, write: true} is one the transaction writes.
       inputs: inputs.map((i) => (typeof i === "string" ? { substate_id: i, is_write: false, version: null } : { substate_id: i.id, is_write: i.write === true, version: null })),
@@ -99,16 +99,17 @@ export const feeWithMargin = (fee) => Math.ceil(fee * 1.25) + 500;
  * Dry-runs, then (with live) submits with max_fee set from the dry run. The account needs `ceiling` µT of revealed
  * tTARI on hand for the dry run, so keep it near a few times a call's real cost (calls run about 3,000–7,000 µT). `inputs` are substates walletd must
  * declare beyond those it detects. Declare writes correctly: a dry run accepts a write to a read-only input,
- * but the network rejects it (and still charges the fee). Returns {dry_run, required_fee} or {transaction_id, fee, result}.
+ * but the network rejects it (and still charges the fee). `feeInstructions(maxFee)` replaces paying from `feeAccount`, for a
+ * transaction that first gets the coins it pays with. Returns {dry_run, required_fee} or {transaction_id, fee, result}.
  */
-export async function submitInstructions(rpc, { feeAccount, signerIndex, instructions, inputs = [], live, ceiling = 15_000, indexer = "https://ootle-indexer-a.tari.com" }) {
+export async function submitInstructions(rpc, { feeAccount, feeInstructions = (maxFee) => [callMethod(feeAccount, "pay_fee", [cbor.uint(maxFee)])], signerIndex, instructions, inputs = [], live, ceiling = 15_000, indexer = "https://ootle-indexer-a.tari.com" }) {
   // A transaction names its network (a wallet on another one refuses it) and expires: allow a few epochs from now,
   // as walletd does for manifests. The indexer says both.
   const net = await (await fetch(`${indexer}/network`, { headers: { accept: "application/json" } })).json();
   const network = Number(net.network_byte), maxEpoch = Number(net.epoch) + 3;
   if (!Number.isInteger(network) || !Number.isSafeInteger(maxEpoch)) throw new Error("could not read the network and epoch from the indexer");
   const req = (maxFee, dryRun) => ({
-    transaction: unsigned({ feeAccount, maxFee, instructions, inputs, dryRun, network, maxEpoch }),
+    transaction: unsigned({ feeInstructions, maxFee, instructions, inputs, dryRun, network, maxEpoch }),
     seal_signer: { Derived: { index: signerIndex, key_branch: "account" } },
     other_signers: [],
     detect_inputs: true,
