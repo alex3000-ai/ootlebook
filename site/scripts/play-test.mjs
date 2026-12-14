@@ -98,25 +98,28 @@ test("the five calls dry-run as a registered player (every declared write)", { s
   }
 });
 
-const entry = (name, guess, won = false) => ({ name, guess, won, claimed: won });
-const settled = (number, target, entries) => ({ number, phase: "settled", target, entries });
+const entry = (name, guess) => ({ name, guess });
+const round = (number, phase, entries) => ({ number, phase, entries });
+const near = (a, b) => Math.abs(a - b) < 1e-9;
 
 test("a finished round is explained in plain words, with the two-thirds working", () => {
-  const round = { entries: [entry("a", 20), entry("b", 40), entry("c", 60), entry("d", null)] };
-  assert.equal(working(round), "The opened guesses were 20, 40 and 60. Their average is 40 and two-thirds of that is 26.7, so 20 was closest (6.7 away).");
-  assert.match(working({ entries: [entry("a", null)] }), /Nobody opened a guess/);
-  assert.match(working({ entries: [entry("a", 30), entry("b", 30)] }), /so 30 were closest/);
+  const finished = round(1, "finished", [entry("a", 20), entry("b", 40), entry("c", 60), entry("d", null)]);
+  assert.equal(working(finished), "The opened guesses were 20, 40 and 60. Their average is 40 and two-thirds of that is 26.7, so 20 was closest (6.7 away).");
+  assert.match(working(round(1, "finished", [entry("a", null)])), /Nobody opened a guess/);
+  assert.match(working(round(1, "finished", [entry("a", 30), entry("b", 30)])), /so 30 were closest/);
 });
 
-test("you vs the bots counts only settled rounds a player opened a guess in", () => {
+test("you vs the bots counts the rounds a player opened a guess in once reveals are over, and works out the winner from the guesses", () => {
   const rounds = [
-    settled(3, 30, [entry("me", 30, true), entry("bot", 60)]),
-    settled(2, 20, [entry("me", 10), entry("bot", 24, true), entry("lone", 0)]),
-    settled(1, 20, [entry("me", null), entry("bot", 20, true)]),
-    { number: 4, phase: "finished", target: 30, entries: [entry("me", 33), entry("bot", 30)] },
+    round(4, "settled", [entry("me", 30), entry("bot", 60)]), // target 30: me
+    round(3, "finished", [entry("me", 10), entry("bot", 6), entry("lone", 0)]), // target 3.56: bot
+    round(2, "settled", [entry("me", null), entry("bot", 20), entry("lone", 20)]), // a tie: both
+    round(1, "revealing", [entry("me", 33), entry("bot", 30)]), // reveals not over: not counted
   ];
   const [me, bot, none] = versus(rounds, ["me", "bot", "nobody"]);
-  assert.deepEqual(me, { name: "me", played: 2, wins: 1, away: 5 });
-  assert.deepEqual(bot, { name: "bot", played: 3, wins: 2, away: (30 + 4 + 0) / 3 });
+  assert.deepEqual([me.played, me.wins], [2, 1]);
+  assert.ok(near(me.away, (0 + (10 - 32 / 9)) / 2), me.away);
+  assert.deepEqual([bot.played, bot.wins], [3, 2]);
+  assert.ok(near(bot.away, (30 + (6 - 32 / 9) + (20 - 40 / 3)) / 3), bot.away);
   assert.deepEqual(none, { name: "nobody", played: 0, wins: 0, away: null });
 });

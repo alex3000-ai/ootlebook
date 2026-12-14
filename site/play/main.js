@@ -241,11 +241,11 @@ const guessStep = () => live.joined ? `<div class="card pad"><h3>You're in this 
 const thisRound = () => `<h3>This round</h3><p>Round ${esc(live.round)} is taking guesses, and they close ${esc(live.closes)}. ${live.sealed.length ? `Sealed so far: ${live.sealed.map(esc).join(", ")}. Nobody can see anyone's number until it's opened.` : "Nobody has sealed a guess yet."} ${live.joined ? "Yours is in and can't be changed." : "You haven't guessed in it yet."}</p>`;
 
 const versusTable = () => !live.record?.some((r) => r.name !== me.name && r.played)
-  ? `<p class="muted">After a round you played finishes, your record against the bots shows up here.</p>`
+  ? `<p class="muted">Your record against the bots shows up here once a round you played has finished and the site has caught up with it (it checks every 20 minutes).</p>`
   : `<h3>You vs the bots</h3><div class="table-wrap"><table class="table"><thead><tr><th>Player</th><th>Rounds</th><th>Wins</th><th>Off by</th></tr></thead><tbody>${live.record.filter((r) => r.name === me.name || r.played).map((r) => {
     const bot = bots.find((b) => b.name === r.name);
     return `<tr><td>${esc(r.name)}${r.name === me.name ? " <b>(you)</b>" : bot ? ` <span class="house">house bot</span>${bot.model ? `<span class="model">${esc(bot.model)}</span>` : ""}` : ""}</td><td>${r.played}</td><td>${r.wins}</td><td>${r.away === null ? "–" : away(r.away)}</td></tr>`;
-  }).join("")}</tbody></table></div><p class="small muted">Over the finished rounds you played. "Off by" is how far a guess was from the target, two-thirds of the average, on average: lower is better.</p>`;
+  }).join("")}</tbody></table></div><p class="small muted">Over the rounds you played that have finished. "Off by" is how far a guess was from the target, two-thirds of the average, on average: lower is better.</p>`;
 
 function renderLive() {
   const el = document.getElementById("live");
