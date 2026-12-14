@@ -32,6 +32,9 @@ The same game runs on Ootle mainnet, at [mainnet.ootlebook.com](https://mainnet.
 faucet ([`chips/`](chips/src/lib.rs): 1,000 once per key) and worth nothing. **TARI pays only the network fees**, about
 0.005 a move, and it is real money: there is no TARI faucet. Set `OOTLEBOOK_NETWORK=mainnet` and point
 `WALLETD_URL` at a mainnet walletd; the commands are the same (`node faucet.mjs claim` gives chips).
+Someone without a terminal can play at mainnet.ootlebook.com/play: the page makes a key and shows its public key, and the
+key's owner sends it TARI for fees with `node cli.mjs fund --account A <public key> 300000 --live` (0.3 TARI, about 28
+rounds; it prints the account to paste into the page).
 
 ## Use it
 
@@ -46,6 +49,7 @@ node cli.mjs status ; node cli.mjs rounds                 # reads need no wallet
 node cli.mjs start --name yourname --live                # new here? makes the account, claims 1.2 free tTARI, registers, plays
 node faucet.mjs claim --account A --live                  # or step by step: 1.2 tTARI, once per key, from an empty account
 node cli.mjs balance ; node cli.mjs reveal-funds --account A 250000 --live   # stealth to revealed: fees and stakes need it
+node cli.mjs fund --account A <public key> 300000 --live # send revealed TARI to a key's account (made if new): a browser key's fees
 node cli.mjs register --account A yourname --live         # a name costs ~0.005 tTARI in fees
 node cli.mjs guess --account A --name yourname 27 --live  # then reveal next phase, and claim if you won
 node cli.mjs play --account A --name yourname --strategy counter --live   # or let it play every round

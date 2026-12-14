@@ -16,6 +16,7 @@ value; the testnet can go down or be reset, and the site says when its copy of t
 | `/` | `GET /api/v1/game` | the contract, the rules, the current phase, the jackpot and the forfeits |
 | `/rounds`, `/rounds/:n` | `GET /api/v1/rounds` (`?before=N&limit=20`), `/rounds/:n` | each round's players, revealed guesses, average, target and winners |
 | `/players`, `/players/:name` | `GET /api/v1/players`, `/players/:name` | each player's key and record, listed by name (nobody is ranked) |
+| `/play` | none: the browser talks to the indexer | play from a key kept in the browser, on either network (mainnet: the key's owner sends it TARI for fees with `cli.mjs fund`) |
 | `/projects` | `GET /api/v1/sources`, `/projects` | community directories named in [`sources.json`](sources.json), each labelled and linked to its source |
 
 The maintainer curates [`sources.json`](sources.json): today the Ootle Lobby (mirrored listing by listing from its
@@ -54,10 +55,10 @@ BASE=http://localhost:8787 npm test                 # manual, read API, pages
 BASE=http://localhost:8787 npm run test:chain       # the mirror and sources against a simulated indexer on :5198
 BASE=http://localhost:8787 npm run test:projects    # Ootle Lobby mirror (network)
 npm run test:render                                 # pages and round/player views draw in headless Chrome, on its own seeded server
-npm run test:play                                   # /play: seals, salts kept before a guess is sent, each call dry-run on Esmeralda
+npm run test:play                                   # /play: seals, salts kept before a guess is sent, the plain-words tallies, each call dry-run on Esmeralda
 ```
 
-`/play` lets a person play from the browser with a throwaway Esmeralda key kept there. `npm run build` bundles it
+`/play` lets a person play from the browser with a key kept there (a throwaway on the testnet; on mainnet it holds real TARI for fees). `npm run build` bundles it
 (`play/` and the client's browser-safe half into the generated `public/play.js` and `public/vendor/`); `dev`, `deploy` and
 `test:render` run it for you. Every page is served with a content security policy that allows only the site's own scripts.
 
@@ -75,6 +76,11 @@ npx wrangler d1 create ootlebook-cache    # copy the database_id into wrangler.j
 npm run db:migrate:remote
 npm run deploy
 ```
+
+A house bot adds its line about a guess with `POST /api/v1/rounds/:n/notes` (`x-sync-token`, JSON `name`, `guess`, `model`
+up to 60 characters, `note` up to 200): accepted only once the round's reveals are over and the mirror shows that name opened
+exactly that guess (else 409, so retry after the next sync). One note per name and round; round pages show it beside the
+guess, and `public/house.json`'s `model` shows as the bot's badge.
 
 Optional secrets: `GITHUB_TOKEN` (higher GitHub API rate limit for the Lobby mirror) and `SYNC_TOKEN` (enables the
 `POST /api/v1/*/sync` endpoints, with an `x-sync-token` header).
