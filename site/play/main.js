@@ -217,7 +217,7 @@ function fundStep() {
   return `<div class="card pad"><h3>Send your key a little TARI for fees</h3>
     <p><b>This key will hold real TARI.</b> It pays the network's fees, about 0.005 a move, and never the stakes, which are free chips. ${num(ASK)} TARI pays for about ${roundsFor(ASK)} rounds. Send only what you can afford to lose if the key is lost.</p>
     <p class="small muted">Your key's address (it's public: it only lets someone send to you)</p><pre class="play-cmd">${esc(me.key)}</pre>${copy(me.key)}
-    <p>From a wallet daemon on mainnet that holds revealed TARI, run this in the <code>client</code> folder of the Ootlebook repo, with <code>WALLETD_TOKEN_FILE</code> set as for your other commands. (5104 and <code>main</code> are this project's mainnet wallet: use your own daemon and account if you're not us.)</p>
+    <p>From a wallet daemon on mainnet that holds revealed TARI, run this in the <code>client</code> folder of the Ootlebook repo, with <code>WALLETD_TOKEN_FILE</code> set as for your other commands. Change the daemon address and the account name if yours differ.</p>
     <pre class="play-cmd">${esc(fundCommand())}</pre>${copy(fundCommand())}
     <p>When it finishes it prints an account address. Paste it here:</p>
     <form data-act="adopt"><div class="row"><input name="account" value="${esc(draft.account)}" placeholder="component_…" autocomplete="off" spellcheck="false" aria-label="The account address the command printed" required><button class="btn">Check</button></div></form></div>`;
