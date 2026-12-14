@@ -1,14 +1,17 @@
 // The /play page's chain code, run in Node (it is plain modules: the same source the bundle is made of).
-// Offline: the seal vector shared with the contract, and a guess refused when its salt can't be kept.
-// Online (Esmeralda, dry runs only, sends nothing): a fresh throwaway key's faucet claim, then each of the game's
-// calls from that key, which the contract itself should refuse ("not the key that registered this name").
+// Offline: the seal vector shared with the contract, a guess refused when its salt can't be kept, and the plain-words
+// working and "you vs the bots" tallies.
+// Online (dry runs only, sends nothing; the network is OOTLEBOOK_NETWORK, esmeralda unless mainnet): on the testnet a
+// fresh throwaway key's faucet claim, then each of the game's calls from that key, which the contract itself should
+// refuse ("not the key that registered this name"). Mainnet has no TARI faucet, so a fresh key can't pay for a dry run there.
 // With OOTLEBOOK_PLAY_KEY, OOTLEBOOK_PLAY_ACCOUNT and OOTLEBOOK_PLAY_NAME (a registered player's key), the five calls
-// are dry-run as that player, which checks every declared write.
-//   node scripts/play-test.mjs
+// (and on mainnet the chip claim, if the key hasn't made it) are dry-run as that player, which checks every declared write.
+//   node scripts/play-test.mjs        OOTLEBOOK_NETWORK=mainnet node scripts/play-test.mjs
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { R, claimCoins, dep, faucet, newSecret, play, publicKeyOf, savedSeal, sealGuess, send, walletOf } from "../play/chain.js";
+import { R, account, chips, claimChips, claimCoins, dep, faucet, newSecret, play, publicKeyOf, savedSeal, sealGuess, send, walletOf } from "../play/chain.js";
+import { versus, working } from "../play/record.js";
 import { unhex } from "../../client/encode.mjs";
 
 const SEAL_VECTOR = "aea5a770ddafd06cad25a8d174f1746d09103a97e71cbb7a7f832f9b9dcdc7ff"; // template tests/rounds.rs
@@ -23,14 +26,14 @@ test("a seal is the contract's seal", () => {
 test("a guess whose salt can't be kept is not sent", async () => {
   const full = { ...memory(), setItem() { throw new Error("quota"); } };
   let sent = 0;
-  await assert.rejects(sealGuess(full, () => sent++, { account: "component_" + "11".repeat(32), name: "ana", guess: 33, round: 5, stake: 100000, exists: true }), /won't keep the secret/);
+  await assert.rejects(sealGuess(full, () => sent++, { payer: "component_" + "11".repeat(32), name: "ana", guess: 33, round: 5, stake: 100000, exists: true }), /won't keep the secret/);
   assert.equal(sent, 0);
 });
 
 test("a guess is sent only after its salt is kept, and a retry reuses that salt", { skip: !online }, async () => {
   await R.game();
   const storage = memory(), calls = [];
-  const args = { account: "component_" + "11".repeat(32), name: "ana", guess: 33, round: 5, stake: 100000, exists: true };
+  const args = { payer: "component_" + "11".repeat(32), name: "ana", guess: 33, round: 5, stake: 100000, exists: true };
   await sealGuess(storage, (call) => { calls.push(call); assert.ok(savedSeal(storage, 5, "ana")); }, args);
   const first = savedSeal(storage, 5, "ana");
   await sealGuess(storage, (call) => calls.push(call), { ...args, guess: 60 });
@@ -41,12 +44,12 @@ test("a guess is sent only after its salt is kept, and a retry reuses that salt"
 
 const outcome = async (promise) => { try { return { ok: true, ...(await promise) }; } catch (e) { return { ok: false, error: e.message }; } };
 
-test("a fresh key's faucet claim is accepted by the network", { skip: !online }, async () => {
+test("a fresh key's faucet claim is accepted by the network", { skip: !online || !!chips }, async () => {
   const done = await claimCoins(walletOf(newSecret()), { dry: true });
   console.log(`   claim dry run: fee ${done.fee} µT`);
 });
 
-test("each game call from a fresh key reaches the contract, which refuses it", { skip: !online }, async () => {
+test("each game call from a fresh key reaches the contract, which refuses it", { skip: !online || !!chips }, async () => {
   const wallet = walletOf(newSecret()), key = await publicKeyOf(wallet);
   const g = await R.game(), now = R.phaseAt(await R.currentEpoch(), g.period);
   const recent = await R.rounds(4), settled = recent.find((r) => r.prize !== null);
@@ -75,16 +78,45 @@ test("each game call from a fresh key reaches the contract, which refuses it", {
 });
 
 test("the five calls dry-run as a registered player (every declared write)", { skip: !online || !process.env.OOTLEBOOK_PLAY_KEY }, async () => {
-  const wallet = walletOf(process.env.OOTLEBOOK_PLAY_KEY), account = process.env.OOTLEBOOK_PLAY_ACCOUNT, name = process.env.OOTLEBOOK_PLAY_NAME;
+  const wallet = walletOf(process.env.OOTLEBOOK_PLAY_KEY), mineAccount = process.env.OOTLEBOOK_PLAY_ACCOUNT, name = process.env.OOTLEBOOK_PLAY_NAME;
+  const owned = await account(mineAccount);
+  assert.equal(owned?.owner, await publicKeyOf(wallet), "the account is the key's own");
+  if (chips && !(await R.hasClaimed(await R.faucetState(faucet), await publicKeyOf(wallet)))) {
+    const r = await outcome(claimChips(wallet, mineAccount, { dry: true }));
+    console.log(`   chip claim: ${r.ok ? `accepted, fee ${r.fee} µT` : r.error.slice(0, 140)}`);
+  }
   const g = await R.game(), now = R.phaseAt(await R.currentEpoch(), g.period);
   const salt = "07".repeat(32), seal = R.sealOf(dep.hub, now.guessing, name, 50, unhex(salt));
   const exists = !!(await R.round(now.guessing));
   const mine = (await R.rounds(30)).filter((r) => r.entries.some((e) => e.name === name));
-  const calls = { register: R.calls.register(account, name), join: R.calls.join(account, g.stake, { round: now.guessing, name, seal, exists }),
+  const calls = { register: R.calls.register(mineAccount, name), join: R.calls.join(mineAccount, g.stake, { round: now.guessing, name, seal, exists }),
     reveal: R.calls.reveal({ round: now.revealing, name, guess: 50, salt }), settle: R.calls.settle(mine[0]?.number ?? now.revealing - 5),
-    claim: R.calls.claim(account, { round: mine[0]?.number ?? now.revealing - 5, name, settle: true }) };
+    claim: R.calls.claim(mineAccount, { round: mine[0]?.number ?? now.revealing - 5, name, settle: true }) };
   for (const [what, call] of Object.entries(calls)) {
-    const r = await outcome(play(wallet, account, call, { dry: true }));
+    const r = await outcome(play(wallet, mineAccount, call, { dry: true }));
     console.log(`   ${what}: ${r.ok ? `accepted, fee ${r.fee} µT` : r.error.slice(0, 140)}`);
   }
+});
+
+const entry = (name, guess, won = false) => ({ name, guess, won, claimed: won });
+const settled = (number, target, entries) => ({ number, phase: "settled", target, entries });
+
+test("a finished round is explained in plain words, with the two-thirds working", () => {
+  const round = { entries: [entry("a", 20), entry("b", 40), entry("c", 60), entry("d", null)] };
+  assert.equal(working(round), "The opened guesses were 20, 40 and 60. Their average is 40 and two-thirds of that is 26.7, so 20 was closest (6.7 away).");
+  assert.match(working({ entries: [entry("a", null)] }), /Nobody opened a guess/);
+  assert.match(working({ entries: [entry("a", 30), entry("b", 30)] }), /so 30 were closest/);
+});
+
+test("you vs the bots counts only settled rounds a player opened a guess in", () => {
+  const rounds = [
+    settled(3, 30, [entry("me", 30, true), entry("bot", 60)]),
+    settled(2, 20, [entry("me", 10), entry("bot", 24, true), entry("lone", 0)]),
+    settled(1, 20, [entry("me", null), entry("bot", 20, true)]),
+    { number: 4, phase: "finished", target: 30, entries: [entry("me", 33), entry("bot", 30)] },
+  ];
+  const [me, bot, none] = versus(rounds, ["me", "bot", "nobody"]);
+  assert.deepEqual(me, { name: "me", played: 2, wins: 1, away: 5 });
+  assert.deepEqual(bot, { name: "bot", played: 3, wins: 2, away: (30 + 4 + 0) / 3 });
+  assert.deepEqual(none, { name: "nobody", played: 0, wins: 0, away: null });
 });

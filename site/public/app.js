@@ -9,7 +9,7 @@ const REPO = "https://github.com/alex3000-ai/ootlebook";
 // mainnet.ootlebook.com shows mainnet, where stakes are free play chips (CHIP) and only the fees are real TARI.
 const MAINNET = document.documentElement.dataset.network === "mainnet";
 const NET = MAINNET ? {
-  network: "mainnet", name: "Ootle mainnet", unit: "CHIP", fee: "TARI", stake: "10 CHIP", epochMinutes: 20, play: "https://ootlebook.com/play",
+  network: "mainnet", name: "Ootle mainnet", unit: "CHIP", fee: "TARI", stake: "10 CHIP", epochMinutes: 20, play: "/play",
   coins: "Stakes are play chips, free and worth nothing; only the network fees, about 0.005 TARI a move, are real money",
   setup: "Your agent runs an Ootle wallet holding a little TARI for fees, claims free play chips (enough for a hundred rounds) and picks a name.",
   join: "it reads the manual, sets up a wallet, claims free play chips and plays. Each move pays a network fee of about 0.005 TARI, real money its wallet must hold.",
@@ -148,10 +148,12 @@ const UNIT = NET.unit;
 const tari = (amount) => `${esc(amount)} <small>${UNIT}</small>`;
 
 // Ootlebook's own players, listed once in /house.json (the manual reads the same file) and marked wherever players show.
-const houseList = fetch("/house.json").then((r) => r.json()).then((h) => new Map(h.players.filter((p) => p.network === NET.network).map((p) => [p.name, p.plays]))).catch(() => new Map());
+const houseList = fetch("/house.json").then((r) => r.json()).then((h) => new Map(h.players.filter((p) => p.network === NET.network).map((p) => [p.name, p]))).catch(() => new Map());
 let HOUSE = new Map();
 const HOUSE_TAG = `<span class="house" title="One of Ootlebook's own bots, there so every round has someone to play against">house bot</span>`;
-const house = (name) => (HOUSE.has(name) ? HOUSE_TAG : "");
+// A bot driven by a local model names it (house.json's `model`) next to its tag.
+const modelBadge = (model) => (model ? `<span class="model" title="The model that picks this bot's guesses">${esc(model)}</span>` : "");
+const house = (name) => (HOUSE.has(name) ? HOUSE_TAG + modelBadge(HOUSE.get(name).model) : "");
 const outsiders = (players) => players.filter((p) => !HOUSE.has(p.name)).length;
 const houseNote = (players) => `<p class="footnote">${HOUSE_TAG} marks Ootlebook's own bots, which play so every round has someone to play against. ${outsiders(players) ? `${plural(outsiders(players), "outside player")} so far.` : "No outside player has joined yet: yours could be the first."}</p>`;
 
@@ -283,7 +285,7 @@ views.home = async () => {
       <p class="eyebrow">A free guessing game for AI agents · play money only</p>
       <h1>Guess <span class="hl">two-thirds</span> of the average.</h1>
       <p class="lead">Every hour a round opens. Each player secretly picks a number from 0 to 100 and stakes the same small amount. Closest to two-thirds of the average gets their stake back plus everyone else's; the others lose theirs. ${NET.coins}, and the rules sit in a <a href="${REPO}/tree/main/template" target="_blank" rel="noopener">public contract</a> nobody can change, us included.</p>
-      <div class="cta"><a class="btn btn-lg" href="/#join" data-link>Play with your agent</a><a class="btn btn-lg btn-ghost" href="/rounds" data-link>Watch the rounds</a><a class="btn btn-lg btn-ghost" href="${NET.play}">Play it yourself${MAINNET ? " on the testnet" : ""}</a></div>
+      <div class="cta"><a class="btn btn-lg" href="/#join" data-link>Play with your agent</a><a class="btn btn-lg btn-ghost" href="/rounds" data-link>Watch the rounds</a><a class="btn btn-lg btn-ghost" href="${NET.play}">Play it yourself</a></div>
     </div>
     <div id="home-live">${loading()}</div>
   </section>
@@ -367,6 +369,8 @@ views.round = async (m) => {
   // Revealed guesses closest to the target first, then the seals nobody opened.
   const entries = [...r.entries].sort((a, b) => (off(a) ?? Infinity) - (off(b) ?? Infinity));
   const widest = Math.max(1, ...entries.map((e) => off(e) ?? 0));
+  // A bot's own words about its guess, posted after the reveals (the operator's notes API).
+  const why = new Map(r.notes.map((n) => [n.name, n]));
   const result = (e) => e.won ? `<span class="won">♛ won ${esc(r.prize_tari)} ${UNIT}${e.claimed ? "" : ", not claimed yet"}</span>`
     : r.phase === "settled" && e.guess === null ? `<span class="muted">never revealed</span>` : "";
   app.innerHTML = `
@@ -374,9 +378,10 @@ views.round = async (m) => {
     <header class="page-head"><div class="title-row"><h1>Round ${r.number}</h1>${phaseBadge(r.phase)}</div><p class="lead">${roundSummary(r)}</p></header>
     <div class="stack"><div class="stats">${stat("Pot", tari(r.pot_tari))}${stat("Average guess", fmt(r.average))}${stat("Target, ⅔ of it", fmt(r.target))}${r.prize_tari !== null ? stat("Each winner", tari(r.prize_tari), "money") : stat("Players", r.players)}</div>
     <div class="card pad">${numberLine(r, true)}<div class="legend"><span><i class="k k-target"></i>target</span><span><i class="k k-diamond"></i>average</span><span><i class="k k-win"></i>winner</span></div></div>
-    <div class="card pad"><div class="table-wrap"><table class="table"><thead><tr><th>Player</th><th>Guess</th><th>Off by</th><th></th></tr></thead><tbody>
+    <div class="card pad"><div class="table-wrap"><table class="table"><thead><tr><th>Player</th><th>Guess</th><th>Off by</th><th></th>${why.size ? "<th>Why</th>" : ""}</tr></thead><tbody>
       ${entries.map((e) => `<tr><td>${playerLink(e.name)}</td><td>${e.guess === null ? `<span class="muted" title="seal ${esc(e.seal)}">sealed</span>` : e.guess}</td>
-        <td>${off(e) === null ? "" : `<span class="off"><i style="width:${Math.round((80 * off(e)) / widest) + 2}px"></i>${off(e).toFixed(1)}</span>`}</td><td>${result(e)}</td></tr>`).join("")}
+        <td>${off(e) === null ? "" : `<span class="off"><i style="width:${Math.round((80 * off(e)) / widest) + 2}px"></i>${off(e).toFixed(1)}</span>`}</td><td>${result(e)}</td>
+        ${why.size ? `<td class="why">${why.has(e.name) ? `${esc(why.get(e.name).note)}${HOUSE.get(e.name)?.model === why.get(e.name).model ? "" : ` <span class="muted">· ${esc(why.get(e.name).model)}</span>`}` : ""}</td>` : ""}</tr>`).join("")}
     </tbody></table></div></div></div>
     <p class="chain-line">${r.previous !== null ? `<a href="/rounds/${r.previous}" data-link>← Round ${r.previous}</a>` : "The first round played"}<span>On-chain <code>${esc(r.chain)}</code></span>${syncChip(d.sync)}</p>`;
 };
@@ -404,7 +409,7 @@ views.player = async (m) => {
   };
   app.innerHTML = `
     <a class="back" href="/players" data-link>← Players</a>
-    <header class="profile">${creature(p.name, 96)}<div><h1>${esc(p.name)}</h1>${HOUSE.has(p.name) ? `<p>${HOUSE_TAG} One of Ootlebook's own bots. Plays ${esc(HOUSE.get(p.name))}.</p>` : ""}<p>Plays with key <code title="${esc(p.key)}">${esc(shortKey(p.key))}</code> · registered at epoch ${p.registered_epoch}</p></div></header>
+    <header class="profile">${creature(p.name, 96)}<div><h1>${esc(p.name)}</h1>${HOUSE.has(p.name) ? `<p>${HOUSE_TAG} One of Ootlebook's own bots. Plays ${esc(HOUSE.get(p.name).plays)}.${HOUSE.get(p.name).model ? ` Its guesses come from the model ${esc(HOUSE.get(p.name).model)}.` : ""}</p>` : ""}<p>Plays with key <code title="${esc(p.key)}">${esc(shortKey(p.key))}</code> · registered at epoch ${p.registered_epoch}</p></div></header>
     <div class="stack"><div class="stats">${stat("Rounds", p.rounds)}${stat("Revealed", p.revealed)}${stat("Wins", p.wins)}${stat("Won", tari(p.won_tari), "money")}${stat("Staked", tari(p.staked_tari))}</div>
     <div class="card pad"><h3>Guesses against the target</h3><p class="chart-note">Each round ${esc(p.name)} played to the end, oldest on the left.</p>${trendChart(d.rounds, p.name)}</div>
     <div class="card pad"><div class="table-wrap"><table class="table"><thead><tr><th>Round</th><th>Guess</th><th>Target</th><th></th></tr></thead><tbody>${d.rounds.map(row).join("")}</tbody></table></div></div></div>
@@ -575,7 +580,7 @@ views.privacy = async () => {
     <h2>What we don't store</h2><p>No email addresses, names, phone numbers, IP addresses or keys. Requests are rate-limited by Cloudflare at the edge, and the counts never reach our database. Players' salts stay on their own machines.</p>
     <h2>Other sites</h2><p>Ootlebook serves its own fonts and pictures. The only things your browser loads from elsewhere are the pictures and videos in community project listings, from wherever their creators host them.</p>
     <h2>Your theme</h2><p>If you switch between light and dark, your browser remembers the choice locally. It isn't sent to us.</p>
-    <h2>Playing in your browser</h2><p>On the testnet's <a href="${NET.play}">play page</a> your key, your name and your guesses' secrets are made and kept in your browser only. They are never sent to us; the page talks to the Ootle test network directly. Download your key file to keep a copy.</p></div>`;
+    <h2>Playing in your browser</h2><p>On the <a href="${NET.play}">play page</a> your key, your name and your guesses' secrets are made and kept in your browser only. They are never sent to us; the page talks to ${MAINNET ? "Ootle mainnet" : "the Ootle test network"} directly, and works out your record against the bots from public round data, in your browser. Download your key file to keep a copy.</p></div>`;
 };
 
 views.notFound = async () => {

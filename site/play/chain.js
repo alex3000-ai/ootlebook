@@ -1,31 +1,38 @@
 // The browser's half of a play: build each transaction with the client's call builders, sign it with a key kept in this
-// page, and send it straight to the indexer (which allows any origin). Esmeralda only: a key here is a throwaway.
+// page, and send it straight to the indexer (which allows any origin). On the testnet a key is a throwaway; on mainnet
+// (stakes are free chips) it holds real TARI for fees, so the page makes the owner of that TARI save it first.
 
 import { Network, decodeExecuteResult, sealTransaction, signTransaction } from "@tari-project/ootle";
 import { SecretKeyWallet } from "@tari-project/ootle-secret-key-wallet";
 import { generateKeypair } from "@tari-project/ootle-wasm";
 import * as bor from "@tari-project/ootle-wasm-bor";
-import deployment from "../../deployments/esmeralda.json" with { type: "json" };
-import { TARI, callMethod, cbor, decoders, feeWithMargin, hex, rejection, unhex, unsigned } from "../../client/encode.mjs";
+import esmeralda from "../../deployments/esmeralda.json" with { type: "json" };
+import mainnet from "../../deployments/mainnet.json" with { type: "json" };
+import { TARI, callMethod, cbor, decoders, depositReturned, feeWithMargin, hex, rejection, unhex, unsigned } from "../../client/encode.mjs";
 import * as R from "../../client/game.mjs";
 
 export { R };
+// The site says which network it shows (<html data-network>, set by the Worker); Node tests say it in the environment.
+const shown = globalThis.document?.documentElement.dataset.network ?? globalThis.process?.env.OOTLEBOOK_NETWORK;
+const deployment = shown === "mainnet" ? mainnet : esmeralda;
 export const dep = { ...deployment, hub: deployment.component };
 export const faucet = dep.faucet.component;
+/** The play chips of mainnet's faucet, which stake there; null on the testnet, whose faucet pays tTARI. */
+export const chips = dep.faucet.chips ?? null;
 R.setup({ deployment: () => dep, ...decoders(bor) });
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const w = (id) => ({ id, write: true });
 
-/** Throws unless the indexer is Esmeralda's: this page never signs for another network. */
+/** Throws unless the indexer is the network this page shows: it never signs for another one. */
 export async function checkNetwork() {
   const n = await (await fetch(`${dep.indexer}/network`)).json();
-  if (deployment.network !== "esmeralda" || n.network !== "esmeralda") throw new Error(`this page only plays on the Esmeralda testnet, and ${dep.indexer} says ${n.network}`);
+  if (n.network !== dep.network) throw new Error(`this page plays on ${dep.network}, and ${dep.indexer} says ${n.network}`);
   return n;
 }
 
 export const newSecret = () => hex(generateKeypair().secret_key);
-export const walletOf = (secret) => SecretKeyWallet.fromSecretKey(unhex(secret), Network.Esmeralda);
+export const walletOf = (secret) => SecretKeyWallet.fromSecretKey(unhex(secret), dep.network === "mainnet" ? Network.MainNet : Network.Esmeralda);
 export const publicKeyOf = async (wallet) => hex(await wallet.getPublicKey());
 
 async function post(path, body) {
@@ -65,51 +72,74 @@ export async function send(wallet, { feeInstructions, instructions, inputs }, { 
 const vaultOf = (v) => `vault_${R.hexOf(v)}`;
 const stateOf = async (id) => (await R.indexer(`/substates/${id}`))?.state?.up?.substate?.Component?.body?.state;
 
-/** An account's TARI vault and its revealed tTARI in µT, or null before the account exists. */
-export async function coins(account) {
-  const tari = (await stateOf(account))?.[0]?.entries?.find(([resource]) => R.hexOf(resource) === R.strip(TARI));
-  if (!tari) return null;
-  const vault = (await R.indexer(`/substates/${vaultOf(tari[1])}`))?.state?.up?.substate?.Vault?.resource_container;
-  return { vault: vaultOf(tari[1]), µT: Number(vault?.Stealth?.revealed_amount ?? vault?.Fungible?.amount ?? 0) };
+/** An account: its owner's public key and its vaults (resource → vault id); null before it exists. */
+export async function account(id) {
+  const c = (await R.indexer(`/substates/${id}`))?.state?.up?.substate?.Component;
+  if (!c) return null;
+  return { owner: c.header.owner_rule?.ByPublicKey ?? null, vaults: Object.fromEntries((c.body.state?.[0]?.entries ?? []).map(([resource, vault]) => [`resource_${R.hexOf(resource)}`, vaultOf(vault)])) };
 }
 
-/** Everything a call touches beyond its own cards: the game, its resources and vaults, the paying account and its coins.
- *  The indexer finds none of it for us, and a write declared as a read fails on the network (and still costs the fee). */
-async function around(account) {
-  const g = await R.game(), s = await stateOf(dep.hub);
-  return [w(dep.hub), w(g.resources.players), w(g.resources.rounds), w(vaultOf(s[4])), w(vaultOf(s[2].at(-1))), w(account), w((await coins(account)).vault)];
+/** What `vault` holds, in millionths (0 for none). */
+export async function amountIn(vault) {
+  const v = vault && (await R.indexer(`/substates/${vault}`))?.state?.up?.substate?.Vault?.resource_container;
+  return Number(v?.Stealth?.revealed_amount ?? v?.Fungible?.amount ?? 0);
 }
 
-/** A call of the game's (the client's `calls.*`) from `account`, signed by `wallet`. */
-export async function play(wallet, account, call, options) {
+/** Everything a call touches beyond its own cards: the game, its resources and vaults, the paying account with all its
+ *  vaults, and the coins. The indexer finds none of it for us, and a write declared as a read fails on the network (and
+ *  still costs the fee). */
+async function around(id) {
+  const g = await R.game(), s = await stateOf(dep.hub), mine = await account(id);
+  return [dep.hub, g.resources.players, g.resources.rounds, vaultOf(s[4]), vaultOf(s[2].at(-1)), id, ...Object.values(mine.vaults), TARI, dep.payment_resource].map(w);
+}
+
+/** A call of the game's (the client's `calls.*`) from `payer`'s account, signed by `wallet`. */
+export async function play(wallet, payer, call, options) {
   const inputs = new Map();
-  for (const i of [...call.inputs, ...(await around(account))]) {
+  for (const i of [...call.inputs, ...(await around(payer))]) {
     const { id, write = false } = typeof i === "string" ? { id: i } : i;
     inputs.set(id, write || inputs.get(id) === true);
   }
   return send(wallet, {
-    feeInstructions: (maxFee) => [callMethod(account, "pay_fee", [cbor.uint(maxFee)])],
+    feeInstructions: (maxFee) => [callMethod(payer, "pay_fee", [cbor.uint(maxFee)])],
     instructions: call.instructions,
     inputs: [...inputs].map(([id, write]) => (write ? w(id) : id)),
   }, options);
 }
 
-/** The one free claim: creates the account from the claimed coins. Returns { account, fee }. */
+/** Why the faucet won't pay this key now, or null. */
+async function refused(key, f) {
+  if (await R.hasClaimed(f, key)) return "this key has already had its free coins";
+  if (f.balance < f.amount) return "the free-coin faucet is empty right now: try again later";
+  if ((await R.currentEpoch()) === f.epoch && f.claimsInEpoch >= f.perEpoch) return "the faucet has paid its claims for this period: try again in a bit";
+  return null;
+}
+
+/** Mainnet's chips: an ordinary call, its fee paid in TARI from the key's own account. */
+export async function claimChips(wallet, payer, options) {
+  const f = await R.faucetState(faucet), why = await refused(await publicKeyOf(wallet), f);
+  if (why) throw new Error(why);
+  const mine = await account(payer);
+  return send(wallet, {
+    feeInstructions: (maxFee) => [callMethod(payer, "pay_fee", [cbor.uint(maxFee)])],
+    instructions: [callMethod(faucet, "claim", []), ...depositReturned(payer)],
+    inputs: [faucet, payer, ...Object.values(mine.vaults), TARI, chips, `resource_${f.receipts}`].map(w),
+  }, options);
+}
+
+/** The testnet's one free claim: creates the account from the claimed coins. Returns { account, fee }. */
 export async function claimCoins(wallet, options) {
-  const key = await publicKeyOf(wallet);
-  const f = await R.faucetState(faucet);
-  if (await R.hasClaimed(f, key)) throw new Error("this key has already had its free coins");
-  if (f.balance < f.amount) throw new Error("the free-coin faucet is empty right now: try again later");
-  if ((await R.currentEpoch()) === f.epoch && f.claimsInEpoch >= f.perEpoch) throw new Error("the faucet has paid its claims for this hour: try again in a bit");
-  const s = await stateOf(faucet);
+  const [key, f, s] = [await publicKeyOf(wallet), await R.faucetState(faucet), await stateOf(faucet)];
+  const why = await refused(key, f);
+  if (why) throw new Error(why);
   const done = await send(wallet, {
     feeInstructions: (maxFee) => R.claimFeeInstructions(faucet, { component: null, key, exists: false }, maxFee),
     instructions: [],
     inputs: [w(faucet), w(vaultOf(s[0])), w(`resource_${f.receipts}`), TARI],
   }, options);
-  const account = done.events.find((e) => e.topic === "std.component.created" && e.substate_id !== faucet)?.substate_id;
-  if (!account) throw new Error("the claim went through but no account appeared: ask for help with transaction " + done.id);
-  return { account, fee: done.fee };
+  const created = done.events.find((e) => e.topic === "std.component.created" && e.substate_id !== faucet)?.substate_id;
+  if (!created) throw new Error("the claim went through but no account appeared: ask for help with transaction " + done.id);
+  return { account: created, fee: done.fee };
 }
 
 const sealKey = (round, name) => `ob_seal:${dep.hub.slice(-8)}:${round}:${name}`;
@@ -130,8 +160,8 @@ export function savedSeals(storage, name) {
 }
 
 /** Seals `guess` in `round`: keeps its salt first (the same one again if an earlier try may have landed), then sends. */
-export async function sealGuess(storage, sendCall, { account, name, guess, round, stake, exists }) {
+export async function sealGuess(storage, sendCall, { payer, name, guess, round, stake, exists }) {
   const seal = savedSeal(storage, round, name) ?? { round, name, guess, salt: hex(crypto.getRandomValues(new Uint8Array(32))) };
   keepSeal(storage, seal);
-  return sendCall(R.calls.join(account, stake, { round, name, seal: R.sealOf(dep.hub, round, name, seal.guess, unhex(seal.salt)), exists }));
+  return sendCall(R.calls.join(payer, stake, { round, name, seal: R.sealOf(dep.hub, round, name, seal.guess, unhex(seal.salt)), exists }));
 }

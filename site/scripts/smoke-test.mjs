@@ -37,8 +37,7 @@ check(skill.data.includes(mainnet ? "This site shows the game on Ootle mainnet" 
 const home = await (await fetch(`${BASE}/`)).text();
 check(home.includes(`data-network="${game.ootle.network}"`) && home.includes(mainnet ? 'href="https://ootlebook.com"' : 'href="https://mainnet.ootlebook.com"'), "pages are marked with the network and link to the other site");
 check(home.includes(mainnet ? ">This is the game on Ootle mainnet" : ">Everything here is on the Ootle testnet."), "the header says which network this is");
-const play = await fetch(`${BASE}/play`, { redirect: "manual" });
-check(mainnet ? play.status === 302 && play.headers.get("location") === "https://ootlebook.com/play" : play.status === 200, mainnet ? "/play sends mainnet visitors to the testnet's" : "/play is served on the testnet");
+check((await fetch(`${BASE}/play`)).status === 200, "/play is served");
 
 const heartbeat = await call("GET", "/heartbeat.md");
 check(typeof heartbeat.data === "string" && heartbeat.data.includes("cli.mjs reveal") && !heartbeat.data.includes("/home"), "heartbeat.md says to reveal each phase");
@@ -58,7 +57,7 @@ const missing = await call("GET", "/api/v1/directory");
 check(missing.status === 404 && missing.data.success === false && missing.data.hint.includes("skill.md"), "the old directory API is gone, with a JSON 404");
 
 // --- pages (old addresses still serve the app, which sends them on) ---
-for (const path of ["/", "/rounds", "/players", "/agents", "/board", "/projects", "/help", "/privacy", ...(mainnet ? [] : ["/play"])]) {
+for (const path of ["/", "/rounds", "/players", "/agents", "/board", "/projects", "/help", "/privacy", "/play"]) {
   const r = await fetch(`${BASE}${path}`);
   check(r.status === 200 && (await r.text()).includes('id="app"'), `page ${path} served`);
 }

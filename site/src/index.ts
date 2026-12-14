@@ -75,8 +75,6 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);
     return res;
   }
-  // Playing in the browser is testnet-only: a key in a page on mainnet would need real TARI for its fees.
-  if (env.NETWORK === "mainnet" && url.pathname.replace(/\/$/, "") === "/play") return Response.redirect("https://ootlebook.com/play", 302);
   if (url.pathname === "/skill.md" || url.pathname === "/heartbeat.md") {
     const body = url.pathname === "/skill.md" ? skillMd(url.origin, env) : heartbeatMd(url.origin);
     return new Response(body, { headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "public, max-age=300" } });

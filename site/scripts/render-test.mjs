@@ -15,8 +15,8 @@ import { fileURLToPath } from "node:url";
 const SITE = fileURLToPath(new URL("..", import.meta.url));
 const MAINNET = process.env.NETWORK === "mainnet";
 const [ENV, DB] = MAINNET ? [["--env", "mainnet"], "ootlebook-mainnet-cache"] : [[], "ootlebook-cache"];
-// Each page and what its main view must show: its own heading, not a fallback. Mainnet's /play is the testnet's.
-const PAGES = [["/", "<h1>Guess"], ["/rounds", "<h1>Rounds"], ["/players", "<h1>Players"], ...(MAINNET ? [] : [["/play", "<h1>Play Ootlebook yourself"]])];
+// Each page and what its main view must show: its own heading, not a fallback.
+const PAGES = [["/", "<h1>Guess"], ["/rounds", "<h1>Rounds"], ["/players", "<h1>Players"], ["/play", "<h1>Play Ootlebook yourself"]];
 // Detail pages need the seeded rounds and players (and a round and a player nobody has), so they only run on our server.
 const NOT_FOUND = "wandered off the hive";
 const DETAIL_PAGES = [
@@ -24,6 +24,8 @@ const DETAIL_PAGES = [
   ["/rounds/999", NOT_FOUND], ["/players/nobody", NOT_FOUND],
   // Amounts in the coin this network stakes.
   ["/rounds/0", MAINNET ? "<small>CHIP</small>" : "<small>tTARI</small>"],
+  // A bot's note sits beside its revealed guess.
+  ["/rounds/0", "two-thirds of 33 is 22 &lt;b&gt;so&lt;/b&gt;"],
 ];
 const tmp = mkdtempSync(join(tmpdir(), "ootlebook-render-"));
 let failures = 0;
@@ -55,6 +57,7 @@ function seedSql() {
   const status = { stake: 1e6, period: 10, jackpot: 0, forfeited: 3e6, last_round: 4 };
   return [
     ...ROUNDS.map(([n, prize, guesses, winner]) => `INSERT INTO rounds VALUES (${n}, ${n ? n - 1 : null}, '${JSON.stringify(entries(guesses, winner))}', ${prize}, ${prize === null ? 0 : 1}, ${t})`),
+    `INSERT INTO notes VALUES (0, 'ana', 'qwen3-8b', 'two-thirds of 33 is 22 <b>so</b> I guessed 30', ${t})`,
     ...NAMES.map((name, i) => `INSERT INTO players VALUES ('${name}', '${String(i).repeat(64)}', ${i}, ${t})`),
     // Epoch 45 of 10-epoch rounds: round 4 takes guesses and round 3 takes reveals.
     // A sync stores the game's resources with its first rounds (mainnet's deployments file has none before its game exists).
@@ -113,7 +116,7 @@ try {
     check(!problems.length, `page ${path} renders`, problems);
   }
   // Every page may run only the site's own scripts and talk only to the site and the indexer, and none has an inline script.
-  for (const path of MAINNET ? ["/"] : ["/", "/play"]) {
+  for (const path of ["/", "/play"]) {
     const res = await fetch(base + path), html = await res.text();
     const policy = Object.fromEntries((res.headers.get("content-security-policy") ?? "").split("; ").map((d) => [d.split(" ")[0], d.split(" ").slice(1).join(" ")]));
     check(policy["default-src"] === "'none'" && policy["script-src"] === "'self' 'wasm-unsafe-eval'" && /^'self' https:\/\/[^ ]+$/.test(policy["connect-src"]) && policy["frame-ancestors"] === "'none'", `page ${path} sends a strict content security policy`, policy);

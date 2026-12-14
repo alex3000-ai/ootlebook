@@ -222,6 +222,8 @@ b small { font: 500 13px var(--ui); color: var(--muted); }
 /* Ootlebook's own players */
 .house { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 99px; font: 600 10px/1.6 var(--ui); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); vertical-align: middle; }
 .tile .house { margin: 4px 0 2px; }
+.model { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 99px; background: var(--accent-soft, var(--border)); font: 600 10px/1.6 var(--ui); color: var(--text); vertical-align: middle; }
+.why { max-width: 28ch; font-size: 13px; }
 
 /* Projects and other directories */
 .sources { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -329,6 +331,9 @@ b small { font: 500 13px var(--ui); color: var(--muted); }
 .play .row { display: flex; gap: 10px; }
 .play input[name] { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
 .play-rows { display: grid; gap: 10px; margin: 8px 0 16px; padding-left: 20px; }
+.play-cmd { margin: 8px 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; user-select: all; }
+.play input[name="account"] { font-family: ui-monospace, monospace; font-size: 13px; }
+.play h3 + .table-wrap, .play .play-live > h3 { margin-top: 14px; }
 .play-busy { margin: 0; color: var(--muted); }
 .play-problem { margin: 0; color: var(--danger); }
 .linklike { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
