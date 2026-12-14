@@ -8,6 +8,8 @@
 //                                           wallet, and on mainnet their play chips (CHIP)
 //   reveal-funds --account A <µT>           move stealth funds into A's revealed balance, which pays fees (and, on the
 //                                           testnet, stakes); the dry run needs 20000 µT of stealth beyond what you reveal
+//   fund --account A <public key> <µT>     send A's revealed TARI to the account of a key, which it creates if it's new: how
+//                                           the /play page's key gets TARI for fees. Prints the account to paste into the page
 //   status                                  the stake, the jackpot, and which rounds take guesses and reveals now
 //   round [<n>] ; rounds [--limit 10]       a round's players, guesses and winners (default: the latest) ; recent rounds
 //   player <name>                           a player's card
@@ -33,7 +35,7 @@ import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import * as R from "./rounds.mjs";
 import { claim, faucetAddress, faucetState, hasClaimed } from "./faucet.mjs";
-import { accountInfo, balances, parseArgs, report, revealFunds, run, submitInstructions, TARI, usage, walletd } from "./tx.mjs";
+import { accountInfo, balances, parseArgs, report, revealFunds, run, submitInstructions, TARI, usage, walletd, withdraw } from "./tx.mjs";
 
 const need = (cond, message) => { if (!cond) throw new Error(message); return cond; };
 const roundArg = (v) => (need(/^\d+$/.test(v ?? ""), "give a round number"), Number(v));
@@ -88,6 +90,16 @@ async function main(argv) {
     case "reveal-funds": {
       const amount = Number(need(/^[1-9]\d*$/.test(args[0] ?? "") && args[0], "reveal-funds --account A <µT>: a whole number of µT"));
       report(await revealFunds((rpc ??= walletd()), account, amount, { live }), `reveal ${amount} µT in ${account}`);
+      break;
+    }
+    case "fund": {
+      const [key, amount] = args;
+      need(/^[0-9a-f]{64}$/.test(key ?? "") && /^[1-9]\d*$/.test(amount ?? ""), "fund --account A <public key> <µT>: the key is 64 hex digits (the /play page shows it) and µT a whole number of revealed TARI");
+      const from = await me();
+      // CreateAccount makes the key's account with the bucket in it, or deposits into it if it's there already.
+      const create = { CreateAccount: { owner_public_key: key, owner_rule: null, access_rules: null, bucket_workspace_id: { id: 0, offset: null } } };
+      const r = await send(`send ${amount} µT to the account of ${key.slice(0, 12)}…`, { instructions: [...withdraw(from.component, Number(amount)), create], inputs: [] });
+      if (live) console.log(`Paste this account into the page: ${JSON.stringify(r.result).match(/component_[0-9a-f]{64}/g)?.find((c) => c !== from.component) ?? `(not found in transaction ${r.transaction_id})`}`);
       break;
     }
     case "status": {
